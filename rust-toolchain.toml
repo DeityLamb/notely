@@ -1,4 +1,4 @@
-# egui 0.36 needs Rust 1.95 or newer.
+# The version Rune is built and tested with.
 [toolchain]
-channel = "1.99.0"
+channel = "1.99.1"
 targets = ["wasm32-unknown-unknown"]

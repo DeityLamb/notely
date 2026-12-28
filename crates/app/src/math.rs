@@ -6,122 +6,97 @@
 //! and rendered at the exact pixel size and colour it is drawn at, so it is
 //! sharp at any size and on any screen.
 
-use std::collections::hash_map::DefaultHasher;
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::io::Read;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::rc::Rc;
+use std::sync::OnceLock;
 
-use eframe::egui::{Color32, ColorImage, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureOptions, Vec2};
-use eframe::emath::GuiRounding;
 use ratex_font::FontId;
 use ratex_layout::{layout, to_display_list, LayoutOptions};
 use ratex_types::display_item::{DisplayItem, DisplayList};
 use ratex_types::path_command::PathCommand;
-use resvg::tiny_skia::{self, FillRule, Paint, PathBuilder, Pixmap, Transform};
+use rune::Pixels;
+use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 
 const FONTS: &[u8] = include_bytes!("../math/katex.br");
-/// Formulas rendered on one frame at most; the rest wait for the next ones.
-const RENDERS_PER_FRAME: usize = 8;
-/// Layouts and textures kept beyond those in use, and how many frames an
-/// unused one stays.
-const KEEP: usize = 64;
-const UNUSED_FRAMES: u64 = 120;
+/// Layouts and images kept.
+const KEEP: usize = 256;
 /// Room around a formula's box for ink that reaches past it (the tail of an
 /// italic f, a tall integral), in font sizes.
 const BLEED: f32 = 0.2;
 /// Longest side of a rendered formula, in pixels.
 const MAX_SIDE: f32 = 4096.0;
 
-/// The extent of a formula drawn at `size`, in points, or why its TeX
-/// could not be read.
-pub fn measure(ctx: &Context, tex: &str, size: f32) -> Result<Vec2, String> {
-    let list = cache(ctx).lock().unwrap_or_else(|e| e.into_inner()).list(tex, ctx.cumulative_pass_nr())?;
-    Ok(Vec2::new(list.width as f32, (list.height + list.depth) as f32) * size)
+/// A formula laid out, in font sizes.
+pub type Layout = Result<Rc<DisplayList>, String>;
+
+/// A rendered formula, and the points of room left around its box.
+#[derive(Clone)]
+pub struct Rendered {
+    pub pixels: Pixels,
+    pub size: (f32, f32),
+    pub pad: f32,
 }
 
-/// Draws a formula with the top left of its box at `min`. The formula's
-/// own colour, black, is drawn in `color`, the text colour of the theme;
-/// colours it sets with `\color` stay.
-pub fn paint(painter: &Painter, min: Pos2, tex: &str, size: f32, color: Color32) {
-    let ctx = painter.ctx();
-    let ppp = ctx.pixels_per_point();
-    let em = size * ppp;
-    let cache = cache(ctx);
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    let cache = &mut *guard;
-    let pass = ctx.cumulative_pass_nr();
-    if cache.pass != pass {
-        cache.pass = pass;
-        cache.rendered = 0;
-        if cache.textures.len() > KEEP {
-            cache.textures.retain(|_, (_, used)| pass - *used < UNUSED_FRAMES);
-        }
-        if cache.lists.len() > KEEP {
-            cache.lists.retain(|_, (_, used)| pass - *used < UNUSED_FRAMES);
-        }
-    }
-    let Ok(list) = cache.list(tex, pass) else { return };
-    let key = (hash(tex), em.to_bits(), color);
-    let (texture, pad) = match cache.textures.get_mut(&key) {
-        Some((texture, used)) => {
-            *used = pass;
-            texture.clone()
-        }
-        None if cache.rendered >= RENDERS_PER_FRAME => {
-            ctx.request_repaint();
-            return;
-        }
-        None => {
-            cache.rendered += 1;
-            let (image, pad) = render(&list, em, color);
-            let texture = ctx.load_texture(format!("formula-{}", key.0), image, TextureOptions::LINEAR);
-            cache.textures.insert(key, ((texture.clone(), pad), pass));
-            (texture, pad)
-        }
-    };
-    // Whole pixels, so the image's pixels are the screen's.
-    let size = texture.size_vec2() / ppp;
-    let min = (min - Vec2::splat(pad / ppp)).round_to_pixels(ppp);
-    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-    painter.image(texture.id(), Rect::from_min_size(min, size), uv, Color32::WHITE);
-}
-
-type Layout = Result<Arc<DisplayList>, String>;
-/// A rendered formula and the pixels left around its box.
-type Rendered = (TextureHandle, f32);
-
+/// Formulas laid out by their TeX, and rendered by that, their size, the
+/// scale of the screen and their colour. Each is emptied when it grows full:
+/// what is still shown comes back at once.
 #[derive(Default)]
 struct Cache {
-    /// Formulas laid out, in font sizes, by their TeX.
-    lists: HashMap<String, (Layout, u64)>,
-    /// Rendered formulas by the hash of their TeX, pixels per font size
-    /// and colour.
-    textures: HashMap<(u64, u32, Color32), (Rendered, u64)>,
-    pass: u64,
-    rendered: usize,
+    lists: HashMap<String, Layout>,
+    images: HashMap<(String, u32, u32, u32), Rendered>,
 }
 
-impl Cache {
-    fn list(&mut self, tex: &str, pass: u64) -> Layout {
-        if let Some((list, used)) = self.lists.get_mut(tex) {
-            *used = pass;
+thread_local! {
+    static CACHE: RefCell<Cache> = RefCell::default();
+}
+
+fn list(tex: &str) -> Layout {
+    CACHE.with_borrow_mut(|cache| {
+        if let Some(list) = cache.lists.get(tex) {
             return list.clone();
         }
+        if cache.lists.len() >= KEEP {
+            cache.lists.clear();
+        }
         let list = typeset(tex);
-        self.lists.insert(tex.to_owned(), (list.clone(), pass));
+        cache.lists.insert(tex.to_owned(), list.clone());
         list
-    }
+    })
 }
 
-fn cache(ctx: &Context) -> Arc<Mutex<Cache>> {
-    ctx.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Cache>>>(Id::new("formulas")).clone())
+/// The width and height of a formula drawn at `size`, in points, or why its
+/// TeX could not be read.
+pub fn measure(tex: &str, size: f32) -> Result<(f32, f32), String> {
+    let list = list(tex)?;
+    Ok((list.width as f32 * size, (list.height + list.depth) as f32 * size))
 }
 
-fn hash(tex: &str) -> u64 {
-    let mut h = DefaultHasher::new();
-    tex.hash(&mut h);
-    h.finish()
+/// A formula drawn at `size` points on a screen of `scale` pixels a point.
+/// The formula's own colour, black, is drawn in `color` (`0xRRGGBB`), the
+/// text colour of the theme; colours it sets with `\color` stay.
+pub fn image(tex: &str, size: f32, scale: f32, color: u32) -> Option<Rendered> {
+    let list = list(tex).ok()?;
+    let key = (tex.to_owned(), size.to_bits(), scale.to_bits(), color);
+    CACHE.with_borrow_mut(|cache| {
+        if let Some(image) = cache.images.get(&key) {
+            return Some(image.clone());
+        }
+        if cache.images.len() >= KEEP {
+            cache.images.clear();
+        }
+        let (pixmap, pad) = render(&list, size * scale, color)?;
+        let (w, h) = (pixmap.width(), pixmap.height());
+        let rgba = pixmap.pixels().iter().flat_map(|p| {
+            let p = p.demultiply();
+            [p.red(), p.green(), p.blue(), p.alpha()]
+        });
+        let pixels = Pixels::from_rgba(w, h, rgba.collect());
+        let image = Rendered { pixels, size: (w as f32 / scale, h as f32 / scale), pad: pad / scale };
+        cache.images.insert(key, image.clone());
+        Some(image)
+    })
 }
 
 /// Lays a formula out in display style, in font sizes with y downward and
@@ -129,7 +104,7 @@ fn hash(tex: &str) -> u64 {
 fn typeset(tex: &str) -> Layout {
     let ast = ratex_parser::parse(tex).map_err(|e| e.message)?;
     let list = to_display_list(&layout(&ast, &LayoutOptions::default()));
-    Ok(Arc::new(list))
+    Ok(Rc::new(list))
 }
 
 /// The KaTeX fonts, by the name RaTeX gives them.
@@ -159,20 +134,19 @@ fn fonts() -> &'static HashMap<FontId, ttf_parser::Face<'static>> {
 
 /// Renders a laid out formula at `em` pixels per font size, with room
 /// around it; returns the image and the pixels of room on each side.
-fn render(list: &DisplayList, em: f32, color: Color32) -> (ColorImage, f32) {
+fn render(list: &DisplayList, em: f32, color: u32) -> Option<(Pixmap, f32)> {
     let width = list.width as f32 * em;
     let height = (list.height + list.depth) as f32 * em;
     let em = em * (MAX_SIDE / (width.max(height) + 2.0 * BLEED * em)).min(1.0);
     let pad = (BLEED * em).ceil();
     let size = |extent: f64| ((extent as f32 * em).ceil() + 2.0 * pad).max(1.0) as u32;
-    let Some(mut pixmap) = Pixmap::new(size(list.width), size(list.height + list.depth)) else {
-        return (ColorImage::filled([1, 1], Color32::TRANSPARENT), 0.0);
-    };
+    let mut pixmap = Pixmap::new(size(list.width), size(list.height + list.depth))?;
     let at = |x: f64, y: f64| (pad + x as f32 * em, pad + y as f32 * em);
     let paint = |c: &ratex_types::color::Color| {
         let mut paint = Paint::default();
         if *c == ratex_types::color::Color::BLACK {
-            paint.set_color_rgba8(color.r(), color.g(), color.b(), color.a());
+            let [_, r, g, b] = color.to_be_bytes();
+            paint.set_color_rgba8(r, g, b, 255);
         } else if let Some(c) = tiny_skia::Color::from_rgba(c.r, c.g, c.b, c.a) {
             paint.set_color(c);
         }
@@ -189,10 +163,10 @@ fn render(list: &DisplayList, em: f32, color: Color32) -> (ColorImage, f32) {
                 let (x, y) = at(*x, *y);
                 let scale = *scale as f32 * em / f32::from(face.units_per_em());
                 let mut outline = Outline { path: PathBuilder::new(), x, y, scale };
-                if face.outline_glyph(glyph, &mut outline).is_some() {
-                    if let Some(path) = outline.path.finish() {
-                        pixmap.fill_path(&path, &paint(color), FillRule::Winding, Transform::identity(), None);
-                    }
+                if face.outline_glyph(glyph, &mut outline).is_some()
+                    && let Some(path) = outline.path.finish()
+                {
+                    pixmap.fill_path(&path, &paint(color), FillRule::Winding, Transform::identity(), None);
                 }
             }
             DisplayItem::Line { x, y, width, thickness, color, dashed } => {
@@ -237,8 +211,7 @@ fn render(list: &DisplayList, em: f32, color: Color32) -> (ColorImage, f32) {
             }
         }
     }
-    let side = [pixmap.width() as usize, pixmap.height() as usize];
-    (ColorImage::from_rgba_premultiplied(side, pixmap.data()), pad)
+    Some((pixmap, pad))
 }
 
 fn path(commands: &[PathCommand], x: f32, y: f32, em: f32) -> Option<tiny_skia::Path> {
@@ -322,9 +295,9 @@ mod tests {
     fn formulas_render() {
         let list = typeset(r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}").expect("typesets");
         assert!(list.height > 1.0 && list.depth > 0.5, "a display fraction is tall");
-        let (image, pad) = render(&list, 20.0, Color32::BLACK);
-        assert_eq!(image.size[1] as f32, ((list.height + list.depth) as f32 * 20.0).ceil() + 2.0 * pad);
-        assert!(image.pixels.iter().filter(|p| p.a() > 0).count() > 200);
+        let (image, pad) = render(&list, 20.0, 0).expect("renders");
+        assert_eq!(image.height() as f32, ((list.height + list.depth) as f32 * 20.0).ceil() + 2.0 * pad);
+        assert!(image.pixels().iter().filter(|p| p.alpha() > 0).count() > 200);
         assert!(typeset(r"\frac{1}{").is_err());
         assert!(typeset(r"\nosuchcommand").is_err());
     }

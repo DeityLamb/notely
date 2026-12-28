@@ -2,34 +2,25 @@
 //!
 //! `emoji/emoji.txt` lists the emoji the picker offers and
 //! `emoji/twemoji.br` holds their images as SVG (`tools/twemoji.py` builds
-//! both). The images are unpacked the first time an emoji is drawn, and
-//! each is rendered at the exact pixel size it is drawn at, so it is sharp
-//! at any size and on any screen. Text Twemoji has no image for is drawn by
-//! the emoji font instead.
+//! both). The images are unpacked the first time an emoji is drawn. Text
+//! Twemoji has no image for is drawn by the emoji font instead.
 
 pub mod picker;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::OnceLock;
 
-use eframe::egui::{Align2, Color32, ColorImage, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureOptions, Vec2};
-use eframe::emath::GuiRounding;
+use rune::{el, El, IconSource, OwnedIcon};
 
-use crate::theme;
+use crate::theme::label;
 
 const LIST: &str = include_str!("../../emoji/emoji.txt");
 const IMAGES: &[u8] = include_bytes!("../../emoji/twemoji.br");
-/// Images rendered on one frame at most; the rest wait for the next ones,
-/// so scrolling through the picker never stalls.
-const RENDERS_PER_FRAME: usize = 24;
-/// Textures kept beyond those in use, and how many frames an unused one
-/// stays.
-const KEEP: usize = 400;
-const UNUSED_FRAMES: u64 = 120;
 
 /// A picker category: how it is named in `emoji.txt`, its heading, and the
-/// symbol of its button.
+/// emoji of its button.
 pub struct Category {
     pub key: &'static str,
     pub title: &'static str,
@@ -37,13 +28,13 @@ pub struct Category {
 }
 
 pub const CATEGORIES: [Category; 8] = [
-    Category { key: "people", title: "People", symbol: "☺" },
+    Category { key: "people", title: "People", symbol: "😀" },
     Category { key: "nature", title: "Nature", symbol: "🌿" },
     Category { key: "food", title: "Food", symbol: "🍔" },
     Category { key: "activity", title: "Activity", symbol: "⚽" },
-    Category { key: "travel", title: "Travel", symbol: "✈" },
+    Category { key: "travel", title: "Travel", symbol: "✈️" },
     Category { key: "objects", title: "Objects", symbol: "💡" },
-    Category { key: "symbols", title: "Symbols", symbol: "♥" },
+    Category { key: "symbols", title: "Symbols", symbol: "❤️" },
     Category { key: "flags", title: "Flags", symbol: "🚩" },
 ];
 
@@ -113,74 +104,24 @@ fn svgs() -> &'static HashMap<String, &'static str> {
     })
 }
 
-#[derive(Default)]
-struct Textures {
-    by_size: HashMap<(String, u32), (TextureHandle, u64)>,
-    pass: u64,
-    rendered: usize,
-}
-
-/// Draws `text` as a square of side `size` centred on `center`; `color` is
-/// for the font, should Twemoji not draw it.
-pub fn paint(painter: &Painter, center: Pos2, size: f32, text: &str, color: Color32) {
-    let ctx = painter.ctx();
-    let Some(&svg) = svgs().get(&key(text)) else {
-        // The font's glyphs are drawn smaller than their size.
-        painter.text(center, Align2::CENTER_CENTER, text, theme::emoji_font(size / 0.9), color);
-        return;
-    };
-    let ppp = ctx.pixels_per_point();
-    let pixels = (size * ppp).round().max(1.0) as u32;
-    let textures = textures(ctx);
-    let mut guard = textures.lock().unwrap_or_else(|e| e.into_inner());
-    let textures = &mut *guard;
-    let pass = ctx.cumulative_pass_nr();
-    if textures.pass != pass {
-        textures.pass = pass;
-        textures.rendered = 0;
-        if textures.by_size.len() > KEEP {
-            textures.by_size.retain(|_, (_, used)| pass - *used < UNUSED_FRAMES);
-        }
+/// `text` as an icon, if Twemoji draws it.
+pub fn icon(text: &str) -> Option<IconSource> {
+    thread_local! {
+        static ICONS: RefCell<HashMap<String, OwnedIcon>> = RefCell::default();
     }
-    let name = (key(text), pixels);
-    let texture = match textures.by_size.get_mut(&name) {
-        Some((texture, used)) => {
-            *used = pass;
-            texture.id()
-        }
-        None if textures.rendered >= RENDERS_PER_FRAME => {
-            ctx.request_repaint();
-            return;
-        }
-        None => {
-            textures.rendered += 1;
-            let image = render(svg, pixels).unwrap_or_else(|| ColorImage::filled([1, 1], Color32::TRANSPARENT));
-            let texture = ctx.load_texture(format!("twemoji-{}-{pixels}", name.0), image, TextureOptions::LINEAR);
-            let id = texture.id();
-            textures.by_size.insert(name, (texture, pass));
-            id
-        }
-    };
-    // Whole pixels, so the image's pixels are the screen's.
-    let side = pixels as f32 / ppp;
-    let min = (center - Vec2::splat(side / 2.0)).round_to_pixels(ppp);
-    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-    painter.image(texture, Rect::from_min_size(min, Vec2::splat(side)), uv, Color32::WHITE);
+    let name = key(text);
+    let svg = *svgs().get(&name)?;
+    let icon = ICONS.with_borrow_mut(|icons| icons.entry(name.clone()).or_insert_with(|| OwnedIcon::svg(name, svg)).clone());
+    Some(IconSource::Dynamic(icon))
 }
 
-fn textures(ctx: &Context) -> Arc<Mutex<Textures>> {
-    ctx.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Textures>>>(Id::new("twemoji")).clone())
-}
-
-fn render(svg: &str, pixels: u32) -> Option<ColorImage> {
-    use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
-    let mut pixmap = tiny_skia::Pixmap::new(pixels, pixels)?;
-    let size = tree.size();
-    let scale = pixels as f32 / size.width().max(size.height());
-    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    let side = pixels as usize;
-    Some(ColorImage::from_rgba_premultiplied([side, side], pixmap.data()))
+/// `text` in a square of side `size`. An emoji Twemoji does not know is drawn
+/// by the system's emoji font.
+pub fn draw(text: &str, size: f32) -> El {
+    match icon(text) {
+        Some(icon) => rune::icon(icon, size),
+        None => el().size(size, size).center().child(rune::text(text.to_owned()).font(label(size * 0.8))),
+    }
 }
 
 /// An emoji at random, for "Add icon".
@@ -188,7 +129,6 @@ pub fn random(seed: usize) -> &'static str {
     let all = all();
     all[seed % all.len()].text
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -208,12 +148,5 @@ mod tests {
                 assert!(svgs().contains_key(&key(text)), "{text} ({}) has no image", e.name);
             }
         }
-    }
-
-    #[test]
-    fn images_render() {
-        let image = render(svgs()[&key("👋")], 48).expect("renders");
-        assert_eq!(image.size, [48, 48]);
-        assert!(image.pixels.iter().any(|p| p.a() > 0));
     }
 }

@@ -1,14 +1,16 @@
-TARGET := wasm32-unknown-unknown
-PORT   ?= 8080
+TARGET  := wasm32-unknown-unknown
+PORT    ?= 8080
+# `quick` builds much faster, and is larger and slower to run.
+PROFILE ?= release
 
-.PHONY: build serve desktop meter test clean
+.PHONY: build serve desktop test test-browser clean
 
 # Browser build. Needs:
 #   cargo install wasm-bindgen-cli --version 0.2.129   (same as crates/app/Cargo.toml)
 build:
-	cargo build --release --target $(TARGET) -p notely-app
-	wasm-bindgen target/$(TARGET)/release/notely.wasm --target web --no-typescript --remove-name-section --remove-producers-section --out-dir www/pkg
-	@if command -v wasm-opt >/dev/null; then wasm-opt -Os www/pkg/notely_bg.wasm -o www/pkg/notely_bg.wasm; fi
+	cargo build --profile $(PROFILE) --target $(TARGET) -p notely-app
+	wasm-bindgen target/$(TARGET)/$(PROFILE)/notely.wasm --target web --no-typescript --remove-name-section --remove-producers-section --out-dir www/pkg
+	@if [ $(PROFILE) = release ] && command -v wasm-opt >/dev/null; then wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue www/pkg/notely_bg.wasm -o www/pkg/notely_bg.wasm; fi
 	@ls -l www/pkg/notely_bg.wasm | awk '{printf "wasm: %.0f KB\n", $$5 / 1024}'
 
 serve: build
@@ -18,14 +20,15 @@ serve: build
 desktop:
 	cargo run --release -p notely-app
 
-# Scroll meter: the desktop app on a sample document with a speed panel.
-# It logs the gesture to target/scroll-desktop.log. Open
-# tools/scroll-meter.html in a browser for the same panel there.
-meter:
-	NOTELY_SCROLL_METER=target/scroll-desktop.log cargo run --release -p notely-app
-
 test:
 	cargo test --workspace
+
+# The app in a real browser. Needs Node, and CHROME=/path/to/chrome.
+test-browser:
+	cargo build --profile quick --features probe --target $(TARGET) -p notely-app
+	wasm-bindgen target/$(TARGET)/quick/notely.wasm --target web --no-typescript --out-dir target/browser-test/pkg
+	cp www/index.html target/browser-test/
+	cd tests && npm install --silent --no-audit --no-fund && node browser.mjs ../target/browser-test
 
 clean:
 	cargo clean

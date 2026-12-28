@@ -1,25 +1,24 @@
 //! Colours, fonts and text styles.
 
-use std::sync::Arc;
-
-use eframe::egui::text::{LayoutJob, TextFormat};
-use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId};
 use notely_core::highlight::{highlight, Token};
 use notely_core::{mark, Attrs, Block, Kind, COLORS};
+use rune::tok::TextStyle;
+use rune::{Color, Span};
 
 /// Width of one indent level and of the list marker gutter.
 pub const STEP: f32 = 26.0;
 pub const BODY: f32 = 16.0;
 
-const BOLD: &str = "bold";
-const ITALIC: &str = "italic";
-const BOLD_ITALIC: &str = "bold-italic";
-/// Only egui's emoji fonts, for page icons: Inter and Ubuntu draw some of
-/// the symbols differently.
-const EMOJI: &str = "emoji";
+/// Inter, for text. Its bold and italic are faces of their own.
+pub const FONTS: &[&[u8]] = &[
+    include_bytes!("../fonts/Inter-Regular.ttf"),
+    include_bytes!("../fonts/Inter-Bold.ttf"),
+    include_bytes!("../fonts/Inter-Italic.ttf"),
+    include_bytes!("../fonts/Inter-BoldItalic.ttf"),
+];
+pub const FAMILIES: (&str, &str) = ("Inter", "IBM Plex Mono");
 
-/// Seconds anything takes to fade in or out: handles, buttons, highlights,
-/// and egui's own popups and tooltips.
+/// Seconds anything takes to fade in or out: handles, buttons, popups.
 pub const FADE: f32 = 0.15;
 
 /// Size of a page's title.
@@ -27,91 +26,82 @@ pub const TITLE: f32 = 40.0;
 
 /// The covers a page can have, by the name they are saved under: the
 /// colour of their top left corner and of their bottom right one.
-pub const COVERS: [(&str, Color32, Color32); 12] = [
-    ("red", hex(0xe0_6c_5f), hex(0xe0_6c_5f)),
-    ("yellow", hex(0xf2_c4_5a), hex(0xf2_c4_5a)),
-    ("green", hex(0x6f_b3_8a), hex(0x6f_b3_8a)),
-    ("blue", hex(0x5b_8f_d9), hex(0x5b_8f_d9)),
-    ("purple", hex(0x9a_7a_d1), hex(0x9a_7a_d1)),
-    ("gray", hex(0x9b_9a_97), hex(0x9b_9a_97)),
-    ("sunset", hex(0xff_9a_8b), hex(0xff_6a_88)),
-    ("peach", hex(0xff_ec_d2), hex(0xfc_b6_9f)),
-    ("mint", hex(0xd4_fc_79), hex(0x96_e6_a1)),
-    ("lavender", hex(0xe0_c3_fc), hex(0x8e_c5_fc)),
-    ("ocean", hex(0x2e_31_92), hex(0x1b_ff_ff)),
-    ("dusk", hex(0x4b_6c_b7), hex(0x18_28_48)),
+pub const COVERS: [(&str, u32, u32); 12] = [
+    ("red", 0xe0_6c_5f, 0xe0_6c_5f),
+    ("yellow", 0xf2_c4_5a, 0xf2_c4_5a),
+    ("green", 0x6f_b3_8a, 0x6f_b3_8a),
+    ("blue", 0x5b_8f_d9, 0x5b_8f_d9),
+    ("purple", 0x9a_7a_d1, 0x9a_7a_d1),
+    ("gray", 0x9b_9a_97, 0x9b_9a_97),
+    ("sunset", 0xff_9a_8b, 0xff_6a_88),
+    ("peach", 0xff_ec_d2, 0xfc_b6_9f),
+    ("mint", 0xd4_fc_79, 0x96_e6_a1),
+    ("lavender", 0xe0_c3_fc, 0x8e_c5_fc),
+    ("ocean", 0x2e_31_92, 0x1b_ff_ff),
+    ("dusk", 0x4b_6c_b7, 0x18_28_48),
 ];
 
-const fn hex(rgb: u32) -> Color32 {
-    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+fn hex(rgb: u32) -> Color {
+    Color::srgb(rgb)
 }
 
 /// The corner colours of a cover; a cover this version does not know is grey.
-pub fn cover(name: &str) -> (Color32, Color32) {
+pub fn cover(name: &str) -> (Color, Color) {
     let grey = COVERS[5];
     let (_, a, b) = COVERS.iter().find(|(n, ..)| *n == name).unwrap_or(&grey);
-    (*a, *b)
-}
-
-pub fn title_font() -> FontId {
-    FontId::new(TITLE, FontFamily::Name(BOLD.into()))
-}
-
-pub fn emoji_font(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(EMOJI.into()))
+    (hex(*a), hex(*b))
 }
 
 pub struct Palette {
     pub dark: bool,
-    pub bg: Color32,
-    pub fg: Color32,
-    pub muted: Color32,
-    pub faint: Color32,
-    pub line: Color32,
+    pub bg: Color,
+    pub fg: Color,
+    pub muted: Color,
+    pub faint: Color,
+    pub line: Color,
     /// Background of code blocks and of inline code.
-    pub code_bg: Color32,
-    pub code_fg: Color32,
-    pub accent: Color32,
-    pub select: Color32,
+    pub code_bg: Color,
+    pub code_fg: Color,
+    pub accent: Color,
+    pub select: Color,
     /// Laid over blocks that are selected as blocks.
-    pub picked: Color32,
+    pub picked: Color,
     /// Colours of code: comments, strings, numbers, keywords, types and
     /// called names.
-    pub syntax: [Color32; 6],
+    pub syntax: [Color; 6],
     /// The colours of `notely_core::COLORS`, for text and for the
     /// background behind it. The first, the default, is `fg` and no
     /// background.
-    pub text: [Color32; COLORS.len()],
-    pub back: [Color32; COLORS.len()],
+    pub text: [Color; COLORS.len()],
+    pub back: [Color; COLORS.len()],
 }
 
 impl Palette {
     pub fn new(dark: bool) -> Self {
-        let rgb = Color32::from_rgb;
         if dark {
             Palette {
                 dark,
-                bg: rgb(0x19, 0x19, 0x19),
-                fg: rgb(0xe3, 0xe2, 0xde),
-                muted: rgb(0x8a, 0x88, 0x82),
-                faint: rgb(0x5c, 0x5a, 0x55),
-                line: rgb(0x2e, 0x2e, 0x2c),
-                code_bg: rgb(0x26, 0x26, 0x26),
-                code_fg: rgb(0xcf, 0x51, 0x48),
-                accent: rgb(0x5a, 0x9c, 0xf0),
-                select: Color32::from_rgba_unmultiplied(35, 131, 226, 51),
+                bg: hex(0x19_19_19),
+                fg: hex(0xe3_e2_de),
+                muted: hex(0x8a_88_82),
+                faint: hex(0x5c_5a_55),
+                line: hex(0x2e_2e_2c),
+                code_bg: hex(0x26_26_26),
+                code_fg: hex(0xcf_51_48),
+                accent: hex(0x5a_9c_f0),
+                select: Color::srgba(0x23_83_e2_33),
                 // Gives #1a2735 on the background.
-                picked: Color32::from_rgba_unmultiplied(35, 131, 226, 35),
+                picked: Color::srgba(0x23_83_e2_23),
                 syntax: [
-                    rgb(0x7a, 0x7e, 0x85),
-                    rgb(0x6a, 0xab, 0x73),
-                    rgb(0x2a, 0xac, 0xb8),
-                    rgb(0xcf, 0x8e, 0x6d),
-                    rgb(0xc7, 0x7d, 0xbb),
-                    rgb(0x56, 0xa8, 0xf5),
+                    hex(0x7a_7e_85),
+                    hex(0x6a_ab_73),
+                    hex(0x2a_ac_b8),
+                    hex(0xcf_8e_6d),
+                    hex(0xc7_7d_bb),
+                    hex(0x56_a8_f5),
                 ],
                 text: [
-                    rgb(0xe3, 0xe2, 0xde),
+                    hex(0xe3_e2_de),
                     hex(0x9b_9b_9b),
                     hex(0xba_85_6f),
                     hex(0xc7_7d_48),
@@ -123,7 +113,7 @@ impl Palette {
                     hex(0xdf_54_52),
                 ],
                 back: [
-                    Color32::TRANSPARENT,
+                    Color::TRANSPARENT,
                     hex(0x2f_2f_2f),
                     hex(0x4a_32_28),
                     hex(0x5c_3b_23),
@@ -138,26 +128,26 @@ impl Palette {
         } else {
             Palette {
                 dark,
-                bg: rgb(0xff, 0xff, 0xff),
-                fg: rgb(0x2b, 0x2a, 0x27),
-                muted: rgb(0x8f, 0x8d, 0x86),
-                faint: rgb(0xb9, 0xb7, 0xb0),
-                line: rgb(0xe7, 0xe5, 0xdf),
-                code_bg: rgb(0xf2, 0xf1, 0xee),
-                code_fg: rgb(0xcf, 0x51, 0x48),
-                accent: rgb(0x2f, 0x7d, 0xe1),
-                select: Color32::from_rgba_unmultiplied(35, 131, 226, 51),
-                picked: Color32::from_rgba_unmultiplied(35, 131, 226, 35),
+                bg: hex(0xff_ff_ff),
+                fg: hex(0x2b_2a_27),
+                muted: hex(0x8f_8d_86),
+                faint: hex(0xb9_b7_b0),
+                line: hex(0xe7_e5_df),
+                code_bg: hex(0xf2_f1_ee),
+                code_fg: hex(0xcf_51_48),
+                accent: hex(0x2f_7d_e1),
+                select: Color::srgba(0x23_83_e2_33),
+                picked: Color::srgba(0x23_83_e2_23),
                 syntax: [
-                    rgb(0x8c, 0x8c, 0x8c),
-                    rgb(0x06, 0x7d, 0x17),
-                    rgb(0x17, 0x50, 0xeb),
-                    rgb(0x00, 0x33, 0xb3),
-                    rgb(0x87, 0x10, 0x94),
-                    rgb(0x00, 0x62, 0x7a),
+                    hex(0x8c_8c_8c),
+                    hex(0x06_7d_17),
+                    hex(0x17_50_eb),
+                    hex(0x00_33_b3),
+                    hex(0x87_10_94),
+                    hex(0x00_62_7a),
                 ],
                 text: [
-                    rgb(0x2b, 0x2a, 0x27),
+                    hex(0x2b_2a_27),
                     hex(0x78_77_74),
                     hex(0x9f_6b_53),
                     hex(0xd9_73_0d),
@@ -169,7 +159,7 @@ impl Palette {
                     hex(0xd4_4c_47),
                 ],
                 back: [
-                    Color32::TRANSPARENT,
+                    Color::TRANSPARENT,
                     hex(0xf1_f1_ef),
                     hex(0xf4_ee_ee),
                     hex(0xfb_ec_dd),
@@ -185,36 +175,13 @@ impl Palette {
     }
 }
 
-/// Adds the bundled Inter faces in front of egui's own fonts, which stay
-/// as fallback for monospace and emoji. egui cannot embolden or slant a
-/// face well, so bold and italic are separate families.
-pub fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
-    let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let faces: [(&str, &'static [u8], FontFamily); 4] = [
-        ("regular", include_bytes!("../fonts/Inter-Regular.ttf"), FontFamily::Proportional),
-        (BOLD, include_bytes!("../fonts/Inter-Bold.ttf"), FontFamily::Name(BOLD.into())),
-        (ITALIC, include_bytes!("../fonts/Inter-Italic.ttf"), FontFamily::Name(ITALIC.into())),
-        (
-            BOLD_ITALIC,
-            include_bytes!("../fonts/Inter-BoldItalic.ttf"),
-            FontFamily::Name(BOLD_ITALIC.into()),
-        ),
-    ];
-    // egui's monospace face sits high next to Inter; nudge it down so
-    // inline code shares the baseline of the text around it.
-    if let Some(mono) = fonts.font_data.get_mut("Hack") {
-        Arc::make_mut(mono).tweak.y_offset_factor = 0.16;
-    }
-    for (name, bytes, family) in faces {
-        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
-        let mut list = vec![name.to_owned()];
-        list.extend(fallback.iter().cloned());
-        fonts.families.insert(family, list);
-    }
-    let emoji = ["NotoEmoji-Regular", "emoji-icon-font"].map(str::to_owned);
-    fonts.families.insert(FontFamily::Name(EMOJI.into()), emoji.to_vec());
-    ctx.set_fonts(fonts);
+/// Text of the app itself: menus, buttons, popups.
+pub fn label(size: f32) -> TextStyle {
+    TextStyle::new(size, 400.0).lh((size * 1.4).round())
+}
+
+pub fn title() -> TextStyle {
+    TextStyle::new(TITLE, 700.0).lh(48.0)
 }
 
 /// Blocks whose text is source, set in the monospace face: code, and the
@@ -223,20 +190,20 @@ pub fn is_source(kind: Kind) -> bool {
     matches!(kind, Kind::Code | Kind::Math)
 }
 
-/// Font size and line height of a block's text.
-pub fn metrics(kind: Kind) -> (f32, f32) {
+/// The style of a block's text, before the formatting of its parts.
+pub fn style(kind: Kind) -> TextStyle {
     match kind {
-        Kind::H1 => (30.0, 38.0),
-        Kind::H2 => (24.0, 32.0),
-        Kind::H3 => (20.0, 28.0),
-        Kind::Code | Kind::Math => (13.5, 21.5),
-        _ => (BODY, 25.5),
+        Kind::H1 => TextStyle::new(30.0, 700.0).lh(38.0),
+        Kind::H2 => TextStyle::new(24.0, 700.0).lh(32.0),
+        Kind::H3 => TextStyle::new(20.0, 700.0).lh(28.0),
+        Kind::Code | Kind::Math => TextStyle::new(13.5, 400.0).lh(21.5).mono(),
+        _ => TextStyle::new(BODY, 400.0).lh(25.5),
     }
 }
 
 /// Colour of a run of a block's text: a colour given to it wins over that
 /// of inline code and links, but done to-dos are muted all the same.
-pub fn color(b: &Block, attrs: &Attrs, pal: &Palette) -> Color32 {
+pub fn color(b: &Block, attrs: &Attrs, pal: &Palette) -> Color {
     let done = b.kind == Kind::Todo && b.checked;
     if attrs.color != 0 && !done {
         pal.text[usize::from(attrs.color)]
@@ -249,76 +216,78 @@ pub fn color(b: &Block, attrs: &Attrs, pal: &Palette) -> Color32 {
     }
 }
 
-/// How far the view draws a block's text below where egui lays it out.
-///
-/// A line is taller than its letters, and egui puts all of the extra height
-/// below them. Shifted down by half of it, the text sits in the middle of
-/// its line, so whatever is placed by a line's middle (list markers, the
-/// caret, the selection, the handles) is level with the text.
-pub fn lead(ui: &egui::Ui, kind: Kind) -> f32 {
-    let (size, line_height) = metrics(kind);
-    let family = if is_source(kind) { FontFamily::Monospace } else { FontFamily::Proportional };
-    let letters = ui.fonts_mut(|f| f.row_height(&FontId::new(size, family)));
-    let pixels = ui.pixels_per_point();
-    ((line_height - letters) / 2.0 * pixels).round() / pixels
+/// The formatting of a block's text: one span per run, or per piece of
+/// syntax in a code block. Without `ink` nothing of it shows, but it takes
+/// the same space.
+pub fn spans(b: &Block, pal: &Palette, ink: bool) -> Vec<Span> {
+    let text = b.text.as_str();
+    let mut at = 0;
+    if b.kind == Kind::Code {
+        if !ink {
+            return Vec::new();
+        }
+        let pieces = highlight(text, b.lang).into_iter();
+        return pieces
+            .map(|(len, token)| {
+                at += len;
+                let color = match token {
+                    Token::Plain => pal.fg,
+                    Token::Comment => pal.syntax[0],
+                    Token::String => pal.syntax[1],
+                    Token::Number => pal.syntax[2],
+                    Token::Keyword => pal.syntax[3],
+                    Token::Type => pal.syntax[4],
+                    Token::Function => pal.syntax[5],
+                };
+                Span::new(at - len, at).color(color)
+            })
+            .collect();
+    }
+    let size = style(b.kind).size;
+    b.text
+        .runs()
+        .map(|(s, attrs)| {
+            at += s.len();
+            let has = |m: u8| attrs.marks & m != 0;
+            let mut span = Span::new(at - s.len(), at);
+            if has(mark::BOLD) {
+                span = span.weight(700.0);
+            }
+            if has(mark::ITALIC) {
+                span = span.italic();
+            }
+            if has(mark::CODE) {
+                span = span.mono().size(size * 0.86);
+            }
+            if ink {
+                let color = color(b, attrs, pal);
+                span = span.color(color);
+                if has(mark::UNDERLINE) || attrs.link.is_some() {
+                    span = span.underline(color);
+                }
+                // Inline code reads as code by its wider, rounded plate.
+                match (attrs.bg, has(mark::CODE)) {
+                    (0, true) => span = span.bg(pal.code_bg, 2.5),
+                    (0, false) => {}
+                    (bg, code) => span = span.bg(pal.back[usize::from(bg)], if code { 2.5 } else { 0.0 }),
+                }
+            }
+            span
+        })
+        .collect()
 }
 
-/// The text format of a run. Underlines and strike-through are left out:
-/// egui draws them by the line's height rather than by the letters, so the
-/// view draws its own.
-fn format(b: &Block, attrs: &Attrs, pal: &Palette) -> TextFormat {
-    let (size, line_height) = metrics(b.kind);
-    let heading = matches!(b.kind, Kind::H1 | Kind::H2 | Kind::H3);
-    let has = |m: u8| attrs.marks & m != 0;
-    let inline_code = has(mark::CODE) && !is_source(b.kind);
-    let family = if inline_code || is_source(b.kind) {
-        FontFamily::Monospace
-    } else {
-        match (heading || has(mark::BOLD), has(mark::ITALIC)) {
-            (true, true) => FontFamily::Name(BOLD_ITALIC.into()),
-            (true, false) => FontFamily::Name(BOLD.into()),
-            (false, true) => FontFamily::Name(ITALIC.into()),
-            (false, false) => FontFamily::Proportional,
-        }
-    };
-    let color = color(b, attrs, pal);
-    TextFormat {
-        font_id: FontId::new(if inline_code { size * 0.86 } else { size }, family),
-        line_height: Some(line_height),
-        color,
-        ..Default::default()
+/// Lines through a block's text: struck text, and all of a done to-do.
+pub fn strikes(b: &Block, pal: &Palette) -> Vec<(usize, usize, Option<Color>)> {
+    if b.kind == Kind::Todo && b.checked {
+        return vec![(0, b.text.len(), Some(pal.muted))];
     }
-}
-
-/// The text of a block as an egui layout job: one section per formatting
-/// run, or per piece of syntax in a code block.
-pub fn job(b: &Block, width: f32, pal: &Palette) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = width;
-    if b.kind == Kind::Code && !b.text.is_empty() {
-        let (text, mut at) = (b.text.as_str(), 0);
-        for (len, token) in highlight(text, b.lang) {
-            let mut format = format(b, &Attrs::default(), pal);
-            format.color = match token {
-                Token::Plain => pal.fg,
-                Token::Comment => pal.syntax[0],
-                Token::String => pal.syntax[1],
-                Token::Number => pal.syntax[2],
-                Token::Keyword => pal.syntax[3],
-                Token::Type => pal.syntax[4],
-                Token::Function => pal.syntax[5],
-            };
-            job.append(&text[at..at + len], 0.0, format);
-            at += len;
-        }
-        return job;
-    }
-    if b.text.is_empty() {
-        // An empty section still gives the line its height.
-        job.append("", 0.0, format(b, &Attrs::default(), pal));
-    }
-    for (s, attrs) in b.text.runs() {
-        job.append(s, 0.0, format(b, attrs, pal));
-    }
-    job
+    let mut at = 0;
+    let runs = b.text.runs().map(|(s, attrs)| {
+        at += s.len();
+        (at - s.len(), at, attrs)
+    });
+    runs.filter(|(.., attrs)| attrs.marks & mark::STRIKE != 0 && b.kind.is_rich())
+        .map(|(from, to, attrs)| (from, to, Some(color(b, attrs, pal))))
+        .collect()
 }

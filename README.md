@@ -2,8 +2,10 @@
 
 A block editor in the spirit of Notion, written in Rust. One core crate holds
 the document model, editing, undo and Markdown handling. One app crate draws
-it with egui, as a native desktop app and, compiled to WebAssembly, on a
-canvas in the browser.
+it with [Rune](https://github.com/anomalyco/rune), as a native desktop app and,
+compiled to WebAssembly, on a canvas in the browser. Screen readers get the
+page as what it is, in both: headings, lists, links, check boxes and text
+fields.
 
 ## Run
 
@@ -13,7 +15,17 @@ cargo install wasm-bindgen-cli --version 0.2.129
 make serve      # browser: builds, then serves http://localhost:8080
 make desktop    # native desktop app
 make test       # all tests, run natively (includes random editing sessions)
+make test-browser   # the app in a real browser, with real keys and mouse
 ```
+
+`make serve` optimises for the size of the download and takes some minutes the
+first time; `make serve PROFILE=quick` is for trying a change out.
+`make test-browser` needs Node, and Chrome or Chromium: name its program in
+`CHROME`.
+
+Rune is pre-release and has no versions, so `crates/app/Cargo.toml` pins a
+commit of it. To take a newer one, change `rev` in every place there, set
+`rust-toolchain.toml` to what Rune's own says, and run both kinds of tests.
 
 Pushes to `main` publish `www` to GitHub Pages, from the `gh-pages` branch.
 Each pull request gets a preview at `pr-preview/pr-<number>/` on the same
@@ -33,39 +45,45 @@ rustup installs them on first use.
   - `highlight/` syntax colouring of code blocks, language guessed from the text
   - `markdown/` Markdown parse and serialize (paste, copy)
   - `store.rs` lossless line format used for saving
-- `crates/app` — the egui front end, for desktop and browser.
-  - `main.rs` start-up on each platform, autosave
-  - `view.rs` the document widget: layout, painting, keyboard and pointer input
-  - `theme.rs` colours, fonts and text styles
+- `crates/app` — the front end, for desktop and browser.
+  - `main.rs` start-up
+  - `doc.rs` the app's state: what keys and the mouse do to the document and
+    its selection, and autosave
+  - `view.rs` how the page and its blocks look
+  - `popups.rs` the slash menu, formatting toolbar, link popup, language list
+    and equation editor
   - `colors.rs` the toolbar's colour button and picker
+  - `theme.rs` colours, fonts and text styles
   - `math.rs` formulas: TeX laid out by RaTeX (KaTeX's layout, in Rust) and
     drawn from the KaTeX fonts' outlines at the size shown. The fonts are in
     `crates/app/math/` (KaTeX, MIT; packed by `tools/katex.py`)
-  - `emoji/` emoji drawn by Twemoji, rendered from SVG at the size shown,
-    and the emoji picker. The list and the images are in `crates/app/emoji/`
-    (Twemoji CC-BY 4.0, names and search words from Emojibase, MIT; built by
-    `tools/twemoji.py`)
+  - `emoji/` Twemoji's images and the emoji picker. The list and the images are
+    in `crates/app/emoji/` (Twemoji CC-BY 4.0, names and search words from
+    Emojibase, MIT; built by `tools/twemoji.py`)
   - `storage.rs` a file on desktop, `localStorage` in the browser
-  - `clipboard.rs` copying, including on pages without the browser's clipboard API
-  - `scroll.rs` in the browser, scrolling by the page itself; on desktop the
-    mouse wheel step, and on Linux touchpad speed and gliding matched to
-    Chromium's (`testdata/` holds the recorded gestures it is tested on)
-  - `meter.rs` the scroll meter panel (`make meter` on desktop, `?meter` in the
-    browser)
-- `www` — the page hosting the canvas, and the built `pkg/`. The page is what
-  scrolls: the canvas is fixed and draws the document at the page's offset.
+- `www` — the page that starts the app, and the built `pkg/`.
+- `tests/browser.mjs` — the browser tests.
 - `tools/twemoji.py` — builds the emoji list and packs their Twemoji SVGs.
 - `tools/katex.py` — packs the KaTeX fonts formulas are drawn with.
-- `tools/scroll-meter.html` — measures a browser's scrolling; `make meter` shows
-  the same panel in the desktop app, to compare the two.
-- `spikes` — throwaway demos used to compare UI toolkits, and `web-dom`, the
-  earlier DOM front end; not part of the build.
+
+## How screen readers can use it
+
+Rune keeps a copy of the page beside the canvas, out of real elements (on
+desktop, in the system's accessibility tree). For that copy to be right, every
+block is drawn as static text: a heading, a list item, a paragraph with links.
+Only the block with the caret has a text field, under its text.
+
+A selection can cross blocks, which no text field can. While one does, an
+invisible field that holds the selected text has the keyboard, so that a
+screen reader stays in typing mode and input methods have somewhere to type.
+The app says itself which block the caret came to and what a selection gained
+or lost. `doc.rs` starts with how this fits together.
 
 ## How it stays fast
 
 - The document is a flat list of blocks; nesting is an indent level.
-- Each block has a revision number. Text layout is cached per block and
-  redone only for blocks whose revision changed.
+- Each block has a revision number. A block is drawn again only when that, or
+  something else its look depends on, has changed.
 - Undo records just the blocks an edit replaced, so history costs as much as
   the edits, not the document.
 
@@ -132,8 +150,7 @@ Arrows select a formula as a block on the way past; Enter opens it.
 
 Hovering a code block shows its options in the top right corner: the
 language (guessed from the text until one is chosen; ` ```rust ` in Markdown),
-line wrapping, and a copy button. Unwrapped code scrolls sideways with
-Shift+wheel or a sideways swipe.
+line wrapping, and a copy button. Unwrapped code scrolls sideways.
 
 The document is saved as you type: to `localStorage` in the browser, to
 `notely/document.notely` in the user data directory on desktop. Copy puts
