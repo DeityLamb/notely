@@ -249,7 +249,7 @@ fn head(s: &Doc, pal: &Palette) -> El {
         .on_input_key(|s: &mut Doc, ev, tx| s.title_key(ev, tx))
         .on_focus_change(|s: &mut Doc, on, tx| {
             if on {
-                s.title_focused();
+                s.title_focused(tx);
                 tx.clear_text_selection();
             }
         });

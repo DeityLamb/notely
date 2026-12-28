@@ -349,7 +349,7 @@ impl Doc {
         self.ed.set_selection(Selection::caret(Pos::new(i, self.ed.blocks()[i].text.len())));
         tx.clear_text_selection();
         tx.focus_when_shown("math-field", false);
-        tx.instant();
+        self.set_motion(tx);
     }
 
     fn math_typed(&mut self, tx: &mut Tx) {

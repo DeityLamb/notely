@@ -37,6 +37,8 @@ const SAVE_AT_MOST: f64 = 3.0;
 const COPIED: f64 = 1.2;
 /// Seconds a tap waits, to see whether it was the start of a swipe.
 const TAP: f64 = 0.06;
+/// Seconds after a press on the title that blocks stop being selected.
+const UNPICK: f64 = 0.02;
 /// How far the pointer moves, in points, before a press is a drag.
 const DRAG: f32 = 4.0;
 /// How near the edge of the window a drag scrolls, and how fast at most.
@@ -92,6 +94,8 @@ pub struct Doc {
     /// Blocks selected as blocks rather than as text: where the selection
     /// started and where it reaches, both included.
     pub picked: Option<(usize, usize)>,
+    /// When they stop being selected, after a press on the title.
+    unpick: Option<f64>,
     /// Column Up and Down try to stay in, across blocks.
     goal_x: Option<f32>,
     /// The mouse is selecting text.
@@ -124,6 +128,8 @@ pub struct Doc {
     /// Where the selected text was when last drawn, in the window.
     pub anchor: Cell<[f32; 4]>,
     saver: Saver,
+    /// Document version of the last frame.
+    drawn: u32,
     started: bool,
 }
 
@@ -165,12 +171,14 @@ impl Doc {
         let ed = Editor::from_page(page, blocks);
         Doc {
             saver: Saver { saved: ed.version(), ..Saver::default() },
+            drawn: ed.version(),
             ed,
             field: TextEdit::new(""),
             live: None,
             held: TextEdit::new(""),
             held_text: String::new(),
             picked: None,
+            unpick: None,
             goal_x: None,
             selecting: false,
             down: (0.0, 0.0, false),
@@ -251,7 +259,7 @@ impl Doc {
         let b = &self.ed.blocks()[i];
         match b.kind {
             Kind::Math => return self.open_math(i, tx),
-            Kind::Divider => return self.pick(i, i, tx),
+            Kind::Divider => return self.pick_and_reveal(i, i, tx),
             _ => {}
         }
         if self.live != Some(b.id) {
@@ -271,14 +279,21 @@ impl Doc {
         // Not `focus_when_shown`: a key pressed before it is honoured would
         // cancel it.
         tx.focus(field, false);
-        // What is typed is there at once, not eased into place.
-        tx.instant();
+        self.set_motion(tx);
         self.changed();
+    }
+
+    /// Whether what has just happened is animated. A change to the document
+    /// is there at once: text does not slide into place. Without one, all that
+    /// comes and goes is what fades, like the toolbar and the selection of
+    /// blocks.
+    pub fn set_motion(&self, tx: &mut Tx) {
+        if self.ed.version() == self.drawn { tx.animated() } else { tx.instant() }
     }
 
     fn show_span(&mut self, sel: Selection, tx: &mut Tx) {
         if !self.has_text(sel.anchor.block) || !self.has_text(sel.focus.block) {
-            return self.pick(sel.anchor.block, sel.focus.block, tx);
+            return self.pick_and_reveal(sel.anchor.block, sel.focus.block, tx);
         }
         self.hold(self.between(sel.start(), sel.end()), tx);
         let key = |p: Pos| format!("r{}", self.id(p.block));
@@ -294,7 +309,7 @@ impl Doc {
         self.held_text = text;
         // Every time: selecting static text from code takes the focus.
         tx.focus("held", false);
-        tx.instant();
+        self.set_motion(tx);
     }
 
     /// Says what a selection across blocks gained or lost, as a screen reader
@@ -325,6 +340,7 @@ impl Doc {
     /// Selects blocks `anchor` to `focus` as blocks.
     pub fn pick(&mut self, anchor: usize, focus: usize, tx: &mut Tx) {
         let new = self.picked != Some((anchor, focus));
+        self.unpick = None;
         self.picked = Some((anchor, focus));
         self.ed.set_selection(Selection::caret(Pos::new(focus, 0)));
         tx.clear_text_selection();
@@ -340,8 +356,20 @@ impl Doc {
             tx.announce(format!("{}, {n} {blocks} selected", spoken(&names)), LiveRegion::Polite);
         }
         self.hold(if names.is_empty() { "blank".to_owned() } else { names }, tx);
-        tx.scroll_into_view(format!("w{}", self.id(focus)));
         (self.menu, self.link, self.lang) = (None, LinkUi::Closed, None);
+    }
+
+    /// Selects blocks from the keyboard, which can reach ones out of view.
+    fn pick_and_reveal(&mut self, anchor: usize, focus: usize, tx: &mut Tx) {
+        self.pick(anchor, focus, tx);
+        self.reveal(focus, tx);
+    }
+
+    /// Scrolls to a block, at once: with a key held down, a scroll that is
+    /// still under way would lag behind.
+    fn reveal(&self, i: usize, tx: &mut Tx) {
+        tx.scroll_into_view(format!("w{}", self.id(i)));
+        tx.instant();
     }
 
     /// After any change: what was open for the old text closes.
@@ -491,7 +519,7 @@ impl Doc {
                 if a > 0 || b < len {
                     return false;
                 }
-                self.pick(0, n - 1, tx);
+                self.pick_and_reveal(0, n - 1, tx);
             }
             Key::Enter if shift => self.edit(tx, Editor::insert_line_break),
             Key::Enter => self.edit(tx, Editor::insert_paragraph),
@@ -503,18 +531,18 @@ impl Doc {
                 return open;
             }
             Key::Up | Key::Down => return self.vertical(i, ev.key == Key::Down, shift, tx),
-            Key::Home if ev.mods.cmd => self.go(Pos::default(), shift, tx),
-            Key::End if ev.mods.cmd => self.go(Pos::new(n - 1, self.len(n - 1)), shift, tx),
+            Key::Home if ev.mods.cmd => self.go_and_reveal(Pos::default(), shift, tx),
+            Key::End if ev.mods.cmd => self.go_and_reveal(Pos::new(n - 1, self.len(n - 1)), shift, tx),
             // At the edge of the block's text, on into the next block.
             Key::Right if focus == len && (shift || a == b) => {
                 let next = if shift { self.text_after(i) } else { Some(i + 1).filter(|&j| j < n) };
                 let Some(j) = next else { return false };
-                self.go(Pos::new(j, 0), shift, tx);
+                self.go_and_reveal(Pos::new(j, 0), shift, tx);
             }
             Key::Left if focus == 0 && (shift || a == b) => {
                 let next = if shift { self.text_before(i) } else { i.checked_sub(1) };
                 let Some(j) = next else { return false };
-                self.go(Pos::new(j, self.len(j)), shift, tx);
+                self.go_and_reveal(Pos::new(j, self.len(j)), shift, tx);
             }
             _ => return false,
         }
@@ -527,14 +555,23 @@ impl Doc {
     fn go(&mut self, to: Pos, extend: bool, tx: &mut Tx) {
         let was = self.ed.selection();
         if !extend && !self.has_text(to.block) {
-            return self.pick(to.block, to.block, tx);
+            return self.pick_and_reveal(to.block, to.block, tx);
         }
         self.ed.set_selection(Selection { anchor: if extend { was.anchor } else { to }, focus: to });
         self.picked = None;
         self.say_change(was, tx);
         self.show(tx);
-        if extend {
+    }
+
+    /// `go` from the keyboard, which can reach places out of view.
+    fn go_and_reveal(&mut self, to: Pos, extend: bool, tx: &mut Tx) {
+        let leaves_blocks = self.picked.is_some();
+        self.go(to, extend, tx);
+        if leaves_blocks {
+            // Their selection fades, and what is next to them is in view.
             tx.scroll_into_view(format!("w{}", self.id(to.block)));
+        } else {
+            self.reveal(to.block, tx);
         }
     }
 
@@ -564,11 +601,11 @@ impl Doc {
     /// Goes to block `j`: its first line coming down, its last coming up.
     fn go_line(&mut self, j: usize, down: bool, x: f32, extend: bool, tx: &mut Tx) {
         if !self.has_text(j) {
-            return self.go(Pos::new(j, 0), extend, tx);
+            return self.go_and_reveal(Pos::new(j, 0), extend, tx);
         }
         let end = if down { 0 } else { self.len(j) };
         tx.text_offset_on_edge_line(format!("r{}", self.id(j)), down, x, move |s: &mut Doc, at, tx| {
-            s.go(Pos::new(j, at.unwrap_or(end)), extend, tx);
+            s.go_and_reveal(Pos::new(j, at.unwrap_or(end)), extend, tx);
         });
     }
 
@@ -629,7 +666,7 @@ impl Doc {
         let arrow = matches!(ev.key, Key::Home | Key::End | Key::Left | Key::Right | Key::Up | Key::Down);
         if arrow && ev.mods.shift {
             if let Some(focus) = self.reach(sel, &ev.key, ev.mods) {
-                self.go(focus, true, tx);
+                self.go_and_reveal(focus, true, tx);
             }
             return true;
         }
@@ -642,11 +679,11 @@ impl Doc {
                 tx.copy(self.markdown());
                 self.delete_selected(tx);
             }
-            Key::Command('a') => self.pick(0, self.ed.blocks().len() - 1, tx),
+            Key::Command('a') => self.pick_and_reveal(0, self.ed.blocks().len() - 1, tx),
             // Without Shift, an arrow collapses the selection.
-            Key::Left | Key::Up | Key::Home => self.go(sel.start(), false, tx),
-            Key::Right | Key::Down | Key::End => self.go(sel.end(), false, tx),
-            Key::Escape => self.go(sel.focus, false, tx),
+            Key::Left | Key::Up | Key::Home => self.go_and_reveal(sel.start(), false, tx),
+            Key::Right | Key::Down | Key::End => self.go_and_reveal(sel.end(), false, tx),
+            Key::Escape => self.go_and_reveal(sel.focus, false, tx),
             _ => return false,
         }
         true
@@ -705,29 +742,29 @@ impl Doc {
                 tx.copy(self.markdown());
                 self.delete_selected(tx);
             }
-            Key::Command('a') => self.pick(0, last, tx),
+            Key::Command('a') => self.pick_and_reveal(0, last, tx),
             Key::Enter if object && self.ed.blocks()[lo].kind == Kind::Math => self.open_math(lo, tx),
             Key::Enter if object && !cmd => self.edit(tx, |ed| ed.add_below(lo)),
             Key::Escape | Key::Enter if !cmd => {
                 let to =
                     if self.has_text(hi) { hi } else { self.text_after(hi).or(self.text_before(hi)).unwrap_or(hi) };
                 if self.has_text(to) {
-                    self.go(Pos::new(to, self.len(to)), false, tx);
+                    self.go_and_reveal(Pos::new(to, self.len(to)), false, tx);
                 }
             }
             // Arrows step over a formula or a divider picked on the way.
             Key::Up | Key::Left if object && !shift && !cmd => match lo.checked_sub(1) {
-                Some(j) => self.go(Pos::new(j, self.len(j)), false, tx),
+                Some(j) => self.go_and_reveal(Pos::new(j, self.len(j)), false, tx),
                 None => self.focus_title(tx),
             },
             Key::Down | Key::Right if object && !shift && !cmd => {
                 if hi < last {
-                    self.go(Pos::new(hi + 1, 0), false, tx);
+                    self.go_and_reveal(Pos::new(hi + 1, 0), false, tx);
                 }
             }
             Key::Up | Key::Down if !cmd => {
                 let to = if ev.key == Key::Up { focus.saturating_sub(1) } else { (focus + 1).min(last) };
-                self.pick(if shift { anchor } else { to }, to, tx);
+                self.pick_and_reveal(if shift { anchor } else { to }, to, tx);
             }
             Key::Command(_) if matches!(letter(ev, tx), Some('z' | 'y')) => return self.command_key(ev, tx),
             // Commands that work on the blocks of a text selection.
@@ -740,7 +777,8 @@ impl Doc {
                 self.command_key(ev, tx);
                 let sel = self.ed.selection();
                 let (a, b) = (sel.start().block, sel.end().block);
-                if anchor <= focus { self.pick(a, b, tx) } else { self.pick(b, a, tx) }
+                let (anchor, focus) = if anchor <= focus { (a, b) } else { (b, a) };
+                self.pick_and_reveal(anchor, focus, tx);
             }
             // Typing leaves them as they are.
             Key::Text(_) => {}
@@ -754,12 +792,16 @@ impl Doc {
     pub fn focus_title(&mut self, tx: &mut Tx) {
         self.title.set_caret(self.title.text.len());
         tx.focus("title", false);
-        self.title_focused();
+        self.title_focused(tx);
     }
 
     /// The title has the keyboard: the document shows no caret.
-    pub fn title_focused(&mut self) {
-        (self.live, self.picked, self.menu) = (None, None, None);
+    pub fn title_focused(&mut self, tx: &mut Tx) {
+        (self.live, self.menu) = (None, None);
+        // Not at once: Rune does not animate what a press on a field changes,
+        // and the selection of blocks is to fade.
+        self.unpick = Some(tx.clock() + UNPICK);
+        tx.request_poll();
         self.ed.set_selection(Selection::caret(self.ed.selection().focus));
         self.link = LinkUi::Closed;
     }
@@ -783,7 +825,7 @@ impl Doc {
             _ => false,
         };
         if on {
-            self.go(Pos::default(), false, tx);
+            self.go_and_reveal(Pos::default(), false, tx);
         }
         on
     }
@@ -987,6 +1029,15 @@ impl Doc {
             self.show(tx);
             changed = true;
         }
+        if let Some(due) = self.unpick {
+            if now >= due {
+                (self.unpick, self.picked) = (None, None);
+                tx.animated();
+                changed = true;
+            } else {
+                tx.wake_at(due);
+            }
+        }
         if let Some((_, until)) = self.copied {
             if now >= until {
                 self.copied = None;
@@ -1007,6 +1058,7 @@ impl Doc {
             }
         }
         changed |= self.link_due(now, tx);
+        self.drawn = self.ed.version();
         self.autosave(now, tx);
         #[cfg(feature = "probe")]
         crate::probe::report(self);

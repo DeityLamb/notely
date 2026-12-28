@@ -426,6 +426,31 @@ test('handles', BASIC, async (app, check) => {
   check('Escape cancels a drag', after.blocks.join() === s.blocks.join(), after.blocks);
 });
 
+test('fades', BASIC, async (app, check) => {
+  const { mouse } = app.page;
+  const [x, y] = await app.at('alpha bravo', 0);
+  /** Colours of a point beside the text, from before an action until after. */
+  const colours = act => app.watch([x + 400, y], act);
+  const steps = seen => new Set(seen).size;
+
+  await mouse.move(x + 20, y);
+  await sleep(350);
+  const selecting = await colours(() => mouse.click(x - 14, y));
+  check('the selection of a block fades in', steps(selecting) > 3, selecting);
+
+  const clicking = await colours(() => mouse.click(x + 60, y));
+  check('and out with a click', steps(clicking) > 3, clicking);
+
+  await mouse.click(x - 14, y);
+  await sleep(300);
+  const onTitle = await app.at('Title', 100);
+  const leaving = await colours(() => mouse.click(...onTitle));
+  check('or one on the title', steps(leaving) > 3, leaving);
+
+  const typing = await colours(() => app.key('ArrowDown', 'Enter'));
+  check('text does not slide into place', steps(typing) === 1, typing);
+});
+
 test('toolbar', BASIC, async (app, check) => {
   await app.click('alpha bravo', 10, null, { clickCount: 2 });
   await app.click('Bold');
@@ -596,6 +621,9 @@ test('math', doc('T' + PLAIN, 'p00\tstart\t', 'm00\te=mc^2\t', 'd00\t\t', 'p00\t
   await app.key('Escape');
   s = await app.state();
   check('Escape selects the block', s.mode === 'blocks 1 1', s);
+
+  const editor = await app.box('Edit equation');
+  check('the editor goes', await until(async () => !(await app.box('Edit equation'))), editor);
 
   await app.click('equation', 60);
   await sleep(200);
@@ -893,6 +921,34 @@ test('failing', null, async (app, check) => {
   check('and can be tried again', true);
 
   app.errors.length = 0;
+});
+
+const TALL = doc('Tall' + PLAIN, ...Array.from({ length: 80 }, (_, i) => `p00\tline ${i}.\t`));
+
+test('reveal', TALL, async (app, check) => {
+  /** Whether a line comes to be inside the window, which is 800 points high. */
+  const comesInView = line =>
+    until(async () => {
+      const [, y, , height] = await app.box(`line ${line}.`);
+      return y >= 0 && y + height <= 800;
+    }, 2);
+
+  for (let i = 0; i < 30; i++) await app.page.keyboard.press('ArrowDown');
+  await sleep(200);
+  check('the page follows the caret down', (await app.state()).sel === '30:0 30:0' && (await comesInView(29)));
+
+  await app.key('Control+End');
+  check('to the end', await comesInView(78));
+
+  await app.key('Control+Home');
+  check('and back', await comesInView(1));
+
+  await app.key('Control+a', 'Control+a');
+  check('it follows a selection of blocks', await comesInView(78));
+
+  await app.key('Escape');
+  await sleep(300);
+  check('and stays as that ends', await comesInView(78));
 });
 
 /** 3000 blocks: a heading, then 24 paragraphs of two lines, and so on. */

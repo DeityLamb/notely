@@ -247,6 +247,43 @@ export class App {
     return lines.some(line => line.startsWith(role) && line.includes(name));
   }
 
+  /**
+   * The colours a point of the page has while something is done, one for each
+   * frame the browser draws.
+   */
+  async watch([x, y], act) {
+    const frames = [];
+    const keep = ({ data, sessionId }) => {
+      frames.push(data);
+      this.cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+    };
+    this.cdp.on('Page.screencastFrame', keep);
+    await this.cdp.send('Page.startScreencast', { format: 'png' });
+    await sleep(100);
+    await act();
+    await sleep(500);
+    await this.cdp.send('Page.stopScreencast');
+    this.cdp.off('Page.screencastFrame', keep);
+
+    // The browser itself reads the pictures, in a tab of its own.
+    const reader = await this.context.newPage();
+    const colours = await reader.evaluate(
+      async ({ frames, x, y }) => {
+        const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+        const colours = [];
+        for (const frame of frames) {
+          const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${frame}`)).blob());
+          context.drawImage(picture, -Math.round(x), -Math.round(y));
+          colours.push(context.getImageData(0, 0, 1, 1).data.join());
+        }
+        return colours;
+      },
+      { frames, x, y },
+    );
+    await reader.close();
+    return colours;
+  }
+
   /** Saves a screenshot, if `SHOTS` names a directory for them. */
   async shot(label) {
     if (!SHOTS) return;
