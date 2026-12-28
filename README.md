@@ -62,8 +62,11 @@ rustup installs them on first use.
     Emojibase, MIT; built by `tools/twemoji.py`)
   - `storage.rs` a file on desktop, `localStorage` in the browser
 - `www` — the page that starts the app, and the built `pkg/`.
-- `tests/browser.mjs` — the browser tests.
+  - `index.html` the loading screen, `start.js` what loads the app
+  - `sw.js` the service worker that keeps the app on the device
+- `tests/browser.mjs` — the browser tests, `tests/harness.mjs` what they use.
 - `tools/twemoji.py` — builds the emoji list and packs their Twemoji SVGs.
+- `tools/build_info.py` — lists a build's files, for `start.js` and `sw.js`.
 - `tools/katex.py` — packs the KaTeX fonts formulas are drawn with.
 
 ## How screen readers can use it
@@ -88,6 +91,11 @@ or lost. `doc.rs` starts with how this fits together.
   is not (often Chrome on Linux, and any page not served over https) Rune
   paints on the processor. `.cargo/config.toml` and the release profile see to
   it that this uses SIMD and is optimised for speed, not size.
+- In the browser the app is one download of some megabytes, on the first visit
+  only: a service worker saves it, and it opens from there, also without a
+  connection. A new version is fetched while the old one is in use and opens on
+  the next visit. `make serve` leaves this out, so that a reload shows what was
+  just built.
 - Undo records just the blocks an edit replaced, so history costs as much as
   the edits, not the document.
 - Reading Markdown takes time in proportion to its length, whatever is in it.
