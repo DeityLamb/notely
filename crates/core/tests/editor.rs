@@ -1,4 +1,4 @@
-use notely_core::{Block, COLORS, Editor, Kind, Page, Pos, RichText, Selection, mark, markdown, store};
+use notely_core::{Block, COLORS, Editor, Kind, Page, PageId, Pos, RichText, Selection, mark, markdown, store};
 
 fn typed(e: &mut Editor, s: &str) {
     for c in s.chars() {
@@ -977,4 +977,56 @@ fn an_emoji_is_one_character_however_it_is_made() {
         e.delete_forward();
         assert_eq!(texts(&e), ["ab"]);
     }
+}
+
+const PAGE: Kind = Kind::Page(PageId(0x19b_a5c3));
+
+#[test]
+fn a_page_is_a_block() {
+    // It takes the place of the command that made it, and text goes on below.
+    let mut e = editor("- one\n/pa");
+    e.tab(false);
+    e.run_slash(Pos::new(1, 0), PAGE);
+    assert_eq!(kinds(&e), [Kind::Bullet, PAGE, Kind::Paragraph]);
+    assert_eq!((e.blocks()[1].indent, e.selection()), (1, Selection::caret(Pos::new(2, 0))));
+    e.undo();
+    assert_eq!(texts(&e), ["one", "/pa"]);
+    e.redo();
+
+    // Saved and copied it is still the same page.
+    let (_, loaded) = store::load(&store::save(e.page(), e.blocks())).unwrap();
+    assert_eq!((loaded[1].kind, loaded[1].indent), (PAGE, 1));
+    let copied = markdown::serialize(&e.blocks()[1..2]);
+    assert_eq!(copied, "[](notely:19ba5c3)");
+    let titled = markdown::page_link(PageId(0x19b_a5c3), "A [b](c)");
+    for src in [copied.as_str(), titled.as_str(), "[Plain](notely:19ba5c3) "] {
+        assert_eq!(kinds(&pasted(src)), [PAGE], "{src}");
+    }
+    // As a part of a line it is a link like any other, and so are others.
+    for src in ["see [x](notely:19ba5c3)", "[a](u) [b](notely:1)", "[1] [b](notely:1)", "[x](notely:zz)", "[x](notely)"]
+    {
+        assert_eq!(kinds(&pasted(src)), [Kind::Paragraph], "{src}");
+    }
+}
+
+#[test]
+fn a_page_is_not_deleted_from_the_text_beside_it() {
+    let mut e = pasted("before\n\n[](notely:19ba5c3)\n\nafter");
+    select(&mut e, (2, 0), (2, 0));
+    e.delete_backward();
+    assert_eq!((texts(&e), e.selection().focus), (vec!["before", "", "after"], Pos::new(1, 0)));
+    select(&mut e, (0, 6), (0, 6));
+    e.delete_forward();
+    assert_eq!((texts(&e), e.selection().focus), (vec!["before", "", "after"], Pos::new(1, 0)));
+    // Nor is it turned into something else, or typed or pasted into.
+    e.set_kind(Kind::H1);
+    e.insert_text("x");
+    select(&mut e, (1, 0), (1, 0));
+    e.paste("# y");
+    assert!(kinds(&e).contains(&PAGE));
+    // An empty paragraph beside it goes.
+    let mut e = pasted("[](notely:19ba5c3)");
+    e.focus_end();
+    e.delete_backward();
+    assert_eq!(kinds(&e), [PAGE]);
 }

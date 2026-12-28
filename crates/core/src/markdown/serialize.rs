@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::inline::parse_inline;
 use super::parse::prefix;
-use crate::doc::{Block, Kind, Numbering};
+use crate::doc::{Block, Kind, Numbering, PageId};
 use crate::highlight;
 use crate::text::{COLORS, RichText, mark};
 
@@ -57,7 +57,7 @@ fn marker(b: &Block, number: u32) -> Cow<'static, str> {
         Kind::Todo if b.checked => "- [x] ",
         Kind::Todo => "- [ ] ",
         Kind::Quote => "> ",
-        Kind::Paragraph | Kind::Code | Kind::Math | Kind::Divider => "",
+        Kind::Paragraph | Kind::Code | Kind::Math | Kind::Divider | Kind::Page(_) => "",
     };
     marker.into()
 }
@@ -67,6 +67,7 @@ fn content(b: &Block) -> String {
     let text = b.text.as_str();
     match b.kind {
         Kind::Divider => "---".to_owned(),
+        Kind::Page(id) => page_link(id, ""),
         Kind::Code => fenced(highlight::tag(b.lang), text),
         // No way to write `$$` inside `$$`.
         Kind::Math if text.contains("$$") => fenced("math", text),
@@ -88,6 +89,11 @@ fn content(b: &Block) -> String {
         }
         _ => inline_to_string(&b.text),
     }
+}
+
+/// A page block. What the page is called is not known to the block.
+pub fn page_link(id: PageId, title: &str) -> String {
+    format!("[{}](notely:{id})", inline_to_string(&RichText::plain(title)))
 }
 
 /// A code block. Its fence is longer than any run of backticks in the text.

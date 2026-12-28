@@ -8,7 +8,7 @@ pub mod markdown;
 pub mod store;
 pub mod text;
 
-pub use doc::{Block, Kind, MAX_INDENT, Numbering, Page, Pos, Selection};
+pub use doc::{Block, Kind, MAX_INDENT, Numbering, Page, PageId, Pos, Selection};
 pub use editor::Editor;
 pub use text::{Attrs, COLORS, RichText, mark};
 

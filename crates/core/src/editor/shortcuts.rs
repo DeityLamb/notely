@@ -34,7 +34,7 @@ impl Editor {
             }
             Format::Divider => {
                 self.touch(i).text = RichText::new();
-                self.divider_at(i);
+                self.object_at(i, Kind::Divider);
             }
             Format::Mark { open, close, mark } => {
                 let len = close.start - open.end;

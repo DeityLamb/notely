@@ -21,7 +21,7 @@ impl Editor {
         let last = part.len() - 1;
         part[last].text = part[last].text.slice(0..b.offset);
         part[0].text = part[0].text.slice(a.offset..part[0].text.len());
-        if b.offset == 0 && part[last].kind != Kind::Divider {
+        if b.offset == 0 && part[last].kind.has_text() {
             // Only the end of the line before it is selected.
             part.pop();
         }
@@ -71,7 +71,7 @@ impl Editor {
         let caret = blocks[n - 1].text.len();
         let i = pos.block;
         let (kind, len) = (self.blocks[i].kind, self.blocks[i].text.len());
-        let at = if len == 0 && kind != Kind::Divider {
+        let at = if len == 0 && kind.has_text() {
             self.splice(i..i + 1, blocks);
             i
         } else if pos.offset == 0 {

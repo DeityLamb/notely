@@ -56,7 +56,7 @@ impl Editor {
     /// Replaces part of a block's text with what the browser put there
     /// (IME composition, spellcheck), keeping surrounding formatting.
     pub fn replace_text(&mut self, block: usize, range: Range<usize>, s: &str) {
-        if block >= self.blocks.len() || self.blocks[block].kind == Kind::Divider {
+        if block >= self.blocks.len() || !self.blocks[block].kind.has_text() {
             return;
         }
         let start = self.clamp_pos(Pos::new(block, range.start));
@@ -83,7 +83,7 @@ impl Editor {
         let text = self.blocks[i].text.as_str();
         let at_end = kind == Kind::Paragraph && pos.offset == len;
         let fence = at_end && text.starts_with("```");
-        if kind == Kind::Divider || kind == Kind::Math {
+        if !kind.has_text() || kind == Kind::Math {
             // A formula is one block however long: Enter goes on below it.
             self.open_below(i);
         } else if at_end && text == "$$" {
@@ -142,9 +142,9 @@ impl Editor {
         self.sel = Selection::caret(Pos::new(i + 1, 0));
     }
 
-    /// Dividers hold no text: typing on one goes to a new paragraph below.
+    /// Typing on a block without text goes to a new paragraph below.
     pub(super) fn text_target(&mut self, pos: Pos) -> Pos {
-        if self.blocks[pos.block].kind != Kind::Divider {
+        if self.blocks[pos.block].kind.has_text() {
             return pos;
         }
         let nb = self.new_block(Kind::Paragraph);

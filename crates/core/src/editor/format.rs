@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use super::Editor;
 use super::history::Edit;
-use crate::doc::{Kind, Pos, Selection};
+use crate::doc::{Block, Kind, Pos, Selection};
 use crate::text::{Attrs, COLORS, RichText};
 
 impl Editor {
@@ -83,8 +83,8 @@ impl Editor {
     /// already have turns them back into paragraphs.
     pub fn set_kind(&mut self, kind: Kind) {
         self.begin(Edit::Other);
-        if kind == Kind::Divider {
-            self.divider_at(self.sel.focus.block);
+        if !kind.has_text() {
+            self.object_at(self.sel.focus.block, kind);
         } else {
             let (a, b) = (self.sel.start().block, self.sel.end().block);
             let all = (a..=b).all(|i| self.blocks[i].kind == kind);
@@ -104,8 +104,8 @@ impl Editor {
         let start = self.clamp_pos(start);
         let pos = if start.block == end.block && start <= end { self.delete_range(start, end) } else { end };
         self.sel = Selection::caret(pos);
-        if kind == Kind::Divider {
-            self.divider_at(pos.block);
+        if !kind.has_text() {
+            self.object_at(pos.block, kind);
         } else {
             self.convert(pos.block, kind);
         }
@@ -142,7 +142,7 @@ impl Editor {
 
     pub(super) fn convert(&mut self, i: usize, kind: Kind) {
         let from = self.blocks[i].kind;
-        if from == kind || from == Kind::Divider {
+        if from == kind || !from.has_text() {
             return;
         }
         let b = self.touch(i);
@@ -153,19 +153,19 @@ impl Editor {
         }
     }
 
-    /// Turns block `i` into a divider if it is empty, otherwise adds one
-    /// below it, and leaves the caret in a text block after the divider.
-    pub(super) fn divider_at(&mut self, i: usize) {
-        let divider = self.new_block(Kind::Divider);
+    /// Turns block `i` into a divider or a page if it is empty, otherwise
+    /// adds one below it, and leaves the caret in a text block after that.
+    pub(super) fn object_at(&mut self, i: usize, kind: Kind) {
+        let object = Block { indent: self.blocks[i].indent, ..self.new_block(kind) };
         let cur = &self.blocks[i];
-        let at = if cur.text.is_empty() && cur.kind != Kind::Divider {
-            self.splice(i..i + 1, vec![divider]);
+        let at = if cur.text.is_empty() && cur.kind.has_text() {
+            self.splice(i..i + 1, vec![object]);
             i
         } else {
-            self.splice(i + 1..i + 1, vec![divider]);
+            self.splice(i + 1..i + 1, vec![object]);
             i + 1
         };
-        if self.blocks.get(at + 1).is_none_or(|b| b.kind == Kind::Divider) {
+        if self.blocks.get(at + 1).is_none_or(|b| !b.kind.has_text()) {
             let nb = self.new_block(Kind::Paragraph);
             self.splice(at + 1..at + 1, vec![nb]);
         }

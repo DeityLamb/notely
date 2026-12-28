@@ -1,7 +1,7 @@
 //! Random editing sessions. After every command the document must still be
 //! well formed, and undoing the whole session must give back the start.
 
-use notely_core::{Attrs, Block, COLORS, Editor, Kind, Pos, RichText, Selection, mark, markdown, store};
+use notely_core::{Attrs, Block, COLORS, Editor, Kind, PageId, Pos, RichText, Selection, mark, markdown, store};
 
 /// Small deterministic generator, so a failure can be replayed from its seed.
 struct Rng(u64);
@@ -17,7 +17,7 @@ impl Rng {
     }
 }
 
-const KINDS: [Kind; 11] = [
+const KINDS: [Kind; 12] = [
     Kind::Paragraph,
     Kind::H1,
     Kind::H2,
@@ -29,6 +29,7 @@ const KINDS: [Kind; 11] = [
     Kind::Code,
     Kind::Math,
     Kind::Divider,
+    Kind::Page(PageId(0x19b_a5c3)),
 ];
 
 const TEXT: [&str; 25] = [
@@ -36,7 +37,8 @@ const TEXT: [&str; 25] = [
     "---", "```", "\\", "/", "word ", "$$",
 ];
 
-const PASTE: [&str; 9] = [
+const PASTE: [&str; 10] = [
+    "[A page](notely:1f)\n\nafter",
     "plain",
     "# Title\n\ntext **bold** and `code`",
     "- one\n  - two\n- [x] done",
@@ -116,6 +118,7 @@ fn check(e: &Editor, seed: u64, step: usize, op: usize) {
         assert!(text.is_char_boundary(p.offset), "selection inside a character, {at}");
     }
     for b in blocks {
+        assert!(b.kind.has_text() || b.text.is_empty(), "text in {:?}, {at}", b.kind);
         assert!(
             b.kind.is_rich() || b.text.raw_runs().iter().all(|r| r.attrs.is_plain()),
             "formatting in {:?}, {at}",

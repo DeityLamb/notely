@@ -24,6 +24,7 @@ pub fn parse(src: &str) -> Vec<Block> {
         }
         let (mut block, used) = code_block(body, column, &lines[i..])
             .or_else(|| math_block(body, column, &lines[i..]))
+            .or_else(|| page_block(body))
             .unwrap_or_else(|| text_block(body, &lines[i..]));
         i += used;
         block.indent = parents.len().min(usize::from(MAX_INDENT)) as u8;
@@ -36,7 +37,7 @@ pub fn parse(src: &str) -> Vec<Block> {
 }
 
 /// Reads a line that starts with `body`, and the lines of `rest` that a
-/// backslash at the end of each joins to it. This and the next two give the
+/// backslash at the end of each joins to it. This and the next three give the
 /// block and how many of `rest` it took.
 fn text_block(body: &str, rest: &[&str]) -> (Block, usize) {
     let (kind, checked, text) = prefix(body).unwrap_or((Kind::Paragraph, false, body));
@@ -94,6 +95,14 @@ fn math_block(body: &str, column: usize, rest: &[&str]) -> Option<(Block, usize)
     let tex = tex.trim_end();
     let tex = tex.strip_suffix("$$").unwrap_or(tex);
     Some((formula(&format!("{first}\n{tex}")), used))
+}
+
+/// Reads a link to a page that is alone on its line.
+fn page_block(body: &str) -> Option<(Block, usize)> {
+    let (title, rest) = body.trim_end().strip_prefix('[')?.rsplit_once("](notely:")?;
+    let id = rest.strip_suffix(')')?.parse().ok()?;
+    let is_alone = !title.replace("\\]", "").contains(']');
+    is_alone.then(|| (Block::new(Kind::Page(id), RichText::new()), 0))
 }
 
 /// How many columns wide a space or a tab is.

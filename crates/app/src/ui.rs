@@ -1,6 +1,6 @@
 //! Pieces the app's popups and bars are made of.
 
-use rune::{Cursor, Curve, Easing, El, Icon, Transition, Tx, col, el, icon};
+use rune::{Cursor, Curve, Easing, El, Icon, OverscrollBehavior, ScrollSpec, Transition, Tx, col, el, icon};
 
 use crate::doc::Doc;
 use crate::theme::{FADE, Palette};
@@ -31,6 +31,18 @@ impl Fade for El {
     fn fade(self) -> El {
         let curve = Curve::tween(FADE, Easing::EASE_OUT);
         self.transition(Transition::opacity()).transition_motion(curve, curve)
+    }
+}
+
+pub trait Scroll {
+    /// Scrolls up and down what does not fit, and stops dead at the ends:
+    /// neither does it bounce, nor what is behind it scroll instead.
+    fn scrolls(self) -> Self;
+}
+
+impl Scroll for El {
+    fn scrolls(self) -> El {
+        self.scroll(ScrollSpec::default()).overscroll_behavior(OverscrollBehavior::None)
     }
 }
 

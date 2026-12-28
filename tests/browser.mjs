@@ -31,6 +31,8 @@ const BASIC = doc(
   'p00\tlast words\t',
 );
 
+const TALL = doc('Tall' + PLAIN, ...Array.from({ length: 80 }, (_, i) => `p00\tline ${i}.\t`));
+
 const tests = [];
 
 /**
@@ -689,6 +691,120 @@ test('unreadable', NEWER, async (app, check) => {
   check('and the one that could not be read is kept', kept === NEWER, kept);
 });
 
+test('pages', BASIC, async (app, check) => {
+  const { page } = app;
+  const address = () => new URL(page.url()).hash.slice(1);
+  const stored = id => page.evaluate(id => localStorage.getItem(`notely:page-${id}.notely`), id);
+  const titled = title => until(async () => (await app.state()).title === title, 3);
+
+  await app.key('End', 'Enter');
+  await app.type('/page');
+  await app.shot('menu');
+  await app.key('Enter');
+  let s = await app.state();
+  check('/page opens a new page', s.title === '' && s.blocks.join() === 'Paragraph|0|', s);
+  check('with the keyboard in its title', (await app.focus()) === 'Page title', await app.focus());
+  const child = address();
+  check('at an address of its own', /^[0-9a-f]+$/.test(child), page.url());
+
+  await app.type('Child');
+  await app.key('Enter');
+  await app.type('inside');
+  await app.saved();
+  check('it is saved by itself', (await stored(child))?.includes('Child\t\t\np00\tinside'), await stored(child));
+  check('and is the name of the tab', (await page.title()) === 'Child – Notely', await page.title());
+  check('it says where it is', await app.has('link', 'Title'));
+
+  await app.shot('child');
+  await app.click('Title', 10);
+  check('the way back leads there', await titled('Title'));
+  s = await app.state();
+  check('where the page is a block', s.blocks[1].startsWith('Page(') && s.blocks.length === 9, s.blocks);
+  check('called by its title', await app.has('link', 'Child, page'));
+
+  await app.shot('parent');
+  await page.goBack();
+  check('Back goes to the page before', await titled('Child'));
+
+  await page.goForward();
+  check('and Forward on again', await titled('Title'));
+
+  await app.click('Child, page', 20);
+  check('a click on it opens it', (await titled('Child')) && address() === child, page.url());
+
+  await app.key('Control+z');
+  s = await app.state();
+  check('with what can be undone', s.blocks.join() === 'Paragraph|0|', s.blocks);
+
+  await app.key('Control+Shift+z', 'End', 'Enter');
+  await app.type('/page');
+  await app.key('Enter');
+  await app.type('Grandchild');
+  await app.saved();
+  await page.reload();
+  await app.started();
+  check('reloading stays on the page', await titled('Grandchild'));
+  const path = (await app.tree()).filter(line => /^link (Title|Child)/.test(line));
+  check('and knows the way to it', path.length === 2, path);
+
+  await app.shot('grandchild');
+  await app.key('ArrowDown', 'Alt+ArrowLeft');
+  check('Alt+Left goes back', await titled('Child'));
+
+  await app.key('Control+Home', 'ArrowDown');
+  s = await app.state();
+  check('arrows select the block of a page', s.mode === 'blocks 1 1', s);
+
+  await app.key('Control+c');
+  const copied = await app.clipboard();
+  check('it is copied as a link', /^\[Grandchild\]\(notely:[0-9a-f]+\)$/.test(copied), copied);
+
+  await app.key('Enter');
+  check('Enter opens it', await titled('Grandchild'));
+});
+
+test('subpage', TALL.replace('p00\tline 60.\t', 'g00a1\t\t'), async (app, check) => {
+  const { page } = app;
+  await page.evaluate(() => localStorage.setItem('notely:page-a1.notely', 'notely 2\nSub\t🌵\t\np00\tinside\t'));
+  await page.reload();
+  await app.started();
+  const top = async () => Math.round((await app.box('Sub, page'))[1]);
+
+  await page.mouse.move(500, 400);
+  await page.mouse.wheel(0, 1700);
+  await sleep(500);
+  const before = await top();
+  await app.click('Sub, page', 20);
+  await until(() => app.box('Page icon'));
+  check('a page opens at its top', (await app.box('Page icon'))[1] > 0, await app.box('Page icon'));
+
+  await page.goBack();
+  await until(() => app.box('Sub, page'));
+  await sleep(200);
+  check('and the one before where it was left', (await top()) === before, [before, await top()]);
+
+  await app.click('line 61.', 5);
+  await app.key('Home', 'Backspace');
+  let s = await app.state();
+  check('Backspace beside a page selects it', s.mode === 'blocks 60 60' && s.blocks.length === 80, s);
+
+  await app.key('Backspace');
+  s = await app.state();
+  const kept = await page.evaluate(() => localStorage.getItem('notely:page-a1.notely'));
+  check('and once more deletes it, but not what is in it', s.blocks.length === 79 && kept.includes('inside'), kept);
+
+  await app.key('Control+z');
+  check('so that it can be undone', await app.has('link', 'Sub, page'));
+});
+
+test('missing', BASIC, async (app, check) => {
+  await app.page.goto(`${url}#abc`);
+  await app.page.reload();
+  await app.started();
+  const { title } = await app.state();
+  check('an address of no page opens the first one', title === 'Title', title);
+});
+
 test('page', doc('Title' + PLAIN, 'p00\tstart\t'), async (app, check) => {
   await app.click('Add cover');
   await sleep(1200);
@@ -815,6 +931,31 @@ test(
       sel,
       s.sel,
     ]);
+
+    /** Whether the page moves while a finger that is held down pulls it. */
+    const moves = async by => {
+      // Rune tells no positions past the end, so it compares pictures: of the
+      // text alone, without the caret, which blinks, and the scroll bar.
+      const picture = () => app.page.screenshot({ clip: { x: 60, y: 250, width: 200, height: 120 } });
+      const before = await picture();
+      await touch('touchStart', 400);
+      for (let i = 1; i <= 10; i++) {
+        await touch('touchMove', 400 + (by * i) / 10);
+        await sleep(16);
+      }
+      await sleep(200);
+      const during = await picture();
+      await touch('touchEnd');
+      await sleep(600);
+      return !before.equals(during);
+    };
+    // To the first line, and past it to the title.
+    await app.key('Control+Home');
+    for (let i = 0; i < 2; i++) await moves(350);
+    check('the page does not bounce at its top', !(await moves(300)));
+
+    for (let i = 0; i < 6; i++) await moves(-350);
+    check('nor at its end', !(await moves(-350)));
   },
   { viewport: { width: 412, height: 800 }, hasTouch: true, isMobile: true },
 );
@@ -922,8 +1063,6 @@ test('failing', null, async (app, check) => {
 
   app.errors.length = 0;
 });
-
-const TALL = doc('Tall' + PLAIN, ...Array.from({ length: 80 }, (_, i) => `p00\tline ${i}.\t`));
 
 test('reveal', TALL, async (app, check) => {
   /** Whether a line comes to be inside the window, which is 800 points high. */

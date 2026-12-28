@@ -26,8 +26,9 @@ use rune::{ClipboardContent, Drag, Key, KeyEvent, LiveRegion, Mods, Phase, TextE
 
 use crate::colors::ColorPicker;
 use crate::emoji::picker::EmojiPicker;
+use crate::pages::{Closed, Pages};
 use crate::popups::{LangMenu, LinkUi, MathEdit, Menu, Picker};
-use crate::storage;
+use crate::{pages, storage};
 
 /// Seconds the document must be left alone before it is saved, and the
 /// longest unsaved changes wait while editing never pauses.
@@ -72,7 +73,7 @@ pub enum Copied {
 }
 
 #[derive(Default)]
-struct Saver {
+pub struct Saver {
     /// Document version last written to storage.
     saved: u32,
     /// Latest unsaved version and the time it was first seen.
@@ -83,8 +84,17 @@ struct Saver {
     failed: Option<u32>,
 }
 
+impl Saver {
+    /// For a document whose version `saved` is what storage has.
+    pub fn saved(saved: u32) -> Saver {
+        Saver { saved, ..Saver::default() }
+    }
+}
+
 pub struct Doc {
+    /// The open page, and the others.
     pub ed: Editor,
+    pub pages: Pages,
     /// The text field, and the id of the block it is in.
     pub field: TextEdit,
     pub live: Option<u32>,
@@ -116,6 +126,8 @@ pub struct Doc {
     pub marquee: Option<Marquee>,
     /// The scrolled area, in the window.
     pub viewport: [f32; 4],
+    /// How far down the page is scrolled.
+    pub scroll: f32,
     pub menu: Option<Menu>,
     pub link: LinkUi,
     pub lang: Option<LangMenu>,
@@ -127,7 +139,7 @@ pub struct Doc {
     pub copied: Option<(Copied, f64)>,
     /// Where the selected text was when last drawn, in the window.
     pub anchor: Cell<[f32; 4]>,
-    saver: Saver,
+    pub saver: Saver,
     /// Document version of the last frame.
     drawn: u32,
     started: bool,
@@ -135,7 +147,7 @@ pub struct Doc {
 
 /// The document a new user starts with: its heading becomes the page's
 /// title, under an icon and a cover.
-fn welcome() -> (Page, Vec<Block>) {
+pub fn welcome() -> (Page, Vec<Block>) {
     let mut blocks = markdown::parse(notely_core::WELCOME);
     let mut page = Page { icon: "👋".into(), cover: "lavender".into(), ..Page::default() };
     if blocks.first().is_some_and(|b| b.kind == Kind::H1) {
@@ -144,35 +156,20 @@ fn welcome() -> (Page, Vec<Block>) {
     (page, blocks)
 }
 
-/// Keeps a document this version cannot read under another name: the first
-/// change to the one shown instead is saved over it.
-fn keep_unreadable(saved: &str) {
-    let kept = match storage::save(storage::UNREADABLE, saved) {
-        Ok(()) => format!("it is kept as {}", storage::UNREADABLE),
-        Err(err) => format!("nor keep a copy: {err}"),
-    };
-    crate::log(&format!("notely: could not read the document; {kept}"));
-}
-
 impl Doc {
     pub fn load() -> Doc {
-        let saved = storage::load(storage::DOCUMENT);
-        let (page, blocks) = saved.as_deref().and_then(store::load).unwrap_or_else(|| {
-            if let Some(saved) = saved.as_deref().filter(|s| !s.is_empty()) {
-                keep_unreadable(saved);
-            }
-            welcome()
-        });
-        Doc::new(page, blocks)
+        let (pages, page) = Pages::start();
+        Doc::new(pages, page)
     }
 
-    pub fn new(page: Page, blocks: Vec<Block>) -> Doc {
-        let title = TextEdit::new(page.title.as_str());
-        let ed = Editor::from_page(page, blocks);
+    /// Shows `page`, which is the open one of `pages`.
+    pub fn new(pages: Pages, Closed { ed, saver, scroll }: Closed) -> Doc {
         Doc {
-            saver: Saver { saved: ed.version(), ..Saver::default() },
+            title: TextEdit::new(ed.page().title.as_str()),
             drawn: ed.version(),
             ed,
+            pages,
+            saver,
             field: TextEdit::new(""),
             live: None,
             held: TextEdit::new(""),
@@ -190,6 +187,7 @@ impl Doc {
             moving: None,
             marquee: None,
             viewport: [0.0; 4],
+            scroll,
             menu: None,
             link: LinkUi::Closed,
             lang: None,
@@ -197,11 +195,16 @@ impl Doc {
             picker: None,
             colors: ColorPicker::default(),
             emoji: EmojiPicker::default(),
-            title,
             copied: None,
             anchor: Cell::default(),
             started: false,
         }
+    }
+
+    /// Takes over what is known of the window from the page shown before.
+    pub fn keep_window(&mut self, old: &Doc) {
+        (self.viewport, self.pointer, self.touch) = (old.viewport, old.pointer, old.touch);
+        self.started = old.started;
     }
 
     // ---- what is where ----
@@ -218,10 +221,11 @@ impl Doc {
         self.ed.blocks()[i].text.len()
     }
 
-    /// Whether a caret can be in the block. A formula and a divider are
-    /// selected as blocks instead.
+    /// Whether a caret can be in the block. A formula, a divider and a page
+    /// are selected as blocks instead.
     fn has_text(&self, i: usize) -> bool {
-        !matches!(self.ed.blocks()[i].kind, Kind::Divider | Kind::Math)
+        let kind = self.ed.blocks()[i].kind;
+        kind.has_text() && kind != Kind::Math
     }
 
     fn text_after(&self, i: usize) -> Option<usize> {
@@ -259,7 +263,7 @@ impl Doc {
         let b = &self.ed.blocks()[i];
         match b.kind {
             Kind::Math => return self.open_math(i, tx),
-            Kind::Divider => return self.pick_and_reveal(i, i, tx),
+            Kind::Divider | Kind::Page(_) => return self.pick_and_reveal(i, i, tx),
             _ => {}
         }
         if self.live != Some(b.id) {
@@ -346,6 +350,7 @@ impl Doc {
         tx.clear_text_selection();
         let names = self.ed.blocks()[anchor.min(focus)..=anchor.max(focus)].iter().map(|b| match b.kind {
             Kind::Divider => "divider".to_owned(),
+            Kind::Page(id) => format!("page {}", self.pages.title(id)),
             Kind::Math => format!("equation {}", b.text.as_str()),
             _ => b.text.as_str().to_owned(),
         });
@@ -485,10 +490,10 @@ impl Doc {
 
     /// What Copy puts on the clipboard: Markdown.
     fn markdown(&self) -> String {
-        match self.picked {
+        self.pages.with_titles(match self.picked {
             Some((a, b)) => markdown::serialize(&self.ed.blocks()[a.min(b)..=a.max(b)]),
             None => self.ed.selection_markdown(),
-        }
+        })
     }
 
     pub fn copy(&self) -> Option<ClipboardContent> {
@@ -501,7 +506,7 @@ impl Doc {
     /// Keys in the block with the text field; false leaves the key to it.
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(i) = self.live.and_then(|id| self.index(id)) else { return false };
-        if self.menu_key(&ev.key, tx) {
+        if self.menu_key(&ev.key, tx) || self.back_key(ev, tx) {
             return true;
         }
         if !matches!(ev.key, Key::Up | Key::Down | Key::Modifier { .. }) {
@@ -652,6 +657,9 @@ impl Doc {
 
     /// Keys while the invisible field has the keyboard.
     pub fn held_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.back_key(ev, tx) {
+            return true;
+        }
         match self.picked {
             Some(picked) => self.picked_key(picked, ev, tx),
             None => self.across_key(ev, tx),
@@ -743,8 +751,11 @@ impl Doc {
                 self.delete_selected(tx);
             }
             Key::Command('a') => self.pick_and_reveal(0, last, tx),
-            Key::Enter if object && self.ed.blocks()[lo].kind == Kind::Math => self.open_math(lo, tx),
-            Key::Enter if object && !cmd => self.edit(tx, |ed| ed.add_below(lo)),
+            Key::Enter if object && !cmd => match self.ed.blocks()[lo].kind {
+                Kind::Math => self.open_math(lo, tx),
+                Kind::Page(id) => self.open_page(id, tx),
+                _ => self.edit(tx, |ed| ed.add_below(lo)),
+            },
             Key::Escape | Key::Enter if !cmd => {
                 let to =
                     if self.has_text(hi) { hi } else { self.text_after(hi).or(self.text_before(hi)).unwrap_or(hi) };
@@ -806,7 +817,7 @@ impl Doc {
         self.link = LinkUi::Closed;
     }
 
-    pub fn title_typed(&mut self) {
+    pub fn title_typed(&mut self, tx: &mut Tx) {
         // A pasted line break or tab has no place in a title.
         if self.title.text.contains(['\n', '\r', '\t']) {
             let at = self.title.focus;
@@ -816,9 +827,13 @@ impl Doc {
         let mut page = self.ed.page().clone();
         page.title.clone_from(&self.title.text);
         self.ed.set_page(page);
+        self.name_window(tx);
     }
 
     pub fn title_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.back_key(ev, tx) {
+            return true;
+        }
         let on = match ev.key {
             Key::Enter => true,
             Key::Down if !ev.mods.shift => tx.input_at_visual_edge("title", false) != Some(false),
@@ -859,7 +874,8 @@ impl Doc {
     }
 
     /// The page scrolled: the finger on it is not tapping.
-    pub fn scrolled(&mut self) {
+    pub fn scrolled(&mut self, to: f32) {
+        self.scroll = to;
         self.tap = None;
     }
 
@@ -1026,6 +1042,7 @@ impl Doc {
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         if !std::mem::replace(&mut self.started, true) {
+            self.name_window(tx);
             self.show(tx);
             changed = true;
         }
@@ -1058,7 +1075,10 @@ impl Doc {
             }
         }
         changed |= self.link_due(now, tx);
-        self.drawn = self.ed.version();
+        if self.ed.version() != self.drawn {
+            self.pages.learn(self.ed.blocks());
+            self.drawn = self.ed.version();
+        }
         self.autosave(now, tx);
         #[cfg(feature = "probe")]
         crate::probe::report(self);
@@ -1085,7 +1105,7 @@ impl Doc {
     pub fn save(&mut self) {
         let version = self.ed.version();
         if version != self.saver.saved {
-            match storage::save(storage::DOCUMENT, &store::save(self.ed.page(), self.ed.blocks())) {
+            match storage::save(&pages::name(self.pages.open()), &store::save(self.ed.page(), self.ed.blocks())) {
                 Ok(()) => self.saver.saved = version,
                 Err(err) => {
                     self.saver.failed = Some(version);

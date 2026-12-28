@@ -2,7 +2,7 @@
 
 use super::Editor;
 use super::history::Edit;
-use crate::doc::{Kind, Pos, Selection};
+use crate::doc::{Block, Kind, Pos, Selection};
 use crate::text::{Attrs, RichText};
 
 impl Editor {
@@ -43,10 +43,11 @@ impl Editor {
             self.outdent(i..i + 1);
         } else if i > 0 {
             let prev = &self.blocks[i - 1];
-            if prev.kind == Kind::Math && !prev.text.is_empty() && !self.blocks[i].text.is_empty() {
-                // Text is no part of the formula above it: only go there.
+            let stays = stays_apart(prev);
+            if stays && !self.blocks[i].text.is_empty() {
+                // Text is no part of what is above it: only go there.
                 self.sel = Selection::caret(Pos::new(i - 1, prev.text.len()));
-            } else if prev.kind == Kind::Divider || prev.text.is_empty() {
+            } else if !stays && prev.text.is_empty() {
                 self.splice(i - 1..i, Vec::new());
                 self.sel = Selection::caret(Pos::new(i - 1, 0));
             } else {
@@ -70,7 +71,7 @@ impl Editor {
         }
         let (kind, len) = (self.blocks[i].kind, self.blocks[i].text.len());
         self.begin(Edit::Other);
-        if kind == Kind::Divider {
+        if !kind.has_text() {
             self.splice(i..i + 1, Vec::new());
         } else if i + 1 < self.blocks.len() {
             let next = &self.blocks[i + 1];
@@ -78,8 +79,8 @@ impl Editor {
                 self.splice(i + 1..i + 2, Vec::new());
             } else if len == 0 {
                 self.splice(i..i + 1, Vec::new());
-            } else if (kind == Kind::Math || next.kind == Kind::Math) && !next.text.is_empty() {
-                // A formula is not joined with text: only go on to it.
+            } else if stays_apart(next) || (kind == Kind::Math && !next.text.is_empty()) {
+                // These are not joined with text: only go on to it.
                 self.sel = Selection::caret(Pos::new(i + 1, 0));
             } else {
                 let next = self.blocks[i + 1].text.clone();
@@ -100,15 +101,15 @@ impl Editor {
             self.touch(a.block).text.delete(a.offset..b.offset);
             return a;
         }
-        if self.blocks[a.block].kind == Kind::Divider {
-            // A selection starting on a divider takes the divider with it.
+        if !self.blocks[a.block].kind.has_text() {
+            // A selection starting on a divider or a page takes it along.
             self.touch(b.block).text.delete(0..b.offset);
             self.splice(a.block..b.block, Vec::new());
             return Pos::new(a.block, 0);
         }
         let len = self.blocks[a.block].text.len();
         self.touch(a.block).text.delete(a.offset..len);
-        if self.blocks[b.block].kind == Kind::Divider {
+        if !self.blocks[b.block].kind.has_text() {
             self.splice(a.block + 1..b.block, Vec::new());
         } else {
             let last = &self.blocks[b.block].text;
@@ -129,4 +130,10 @@ impl Editor {
             b.text.append(text);
         }
     }
+}
+
+/// Whether deleting next to a block leaves it: a formula, or a page, which
+/// is more than it shows.
+fn stays_apart(b: &Block) -> bool {
+    matches!(b.kind, Kind::Page(_)) || (b.kind == Kind::Math && !b.text.is_empty())
 }

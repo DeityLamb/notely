@@ -54,6 +54,8 @@ rustup installs them on first use.
     and equation editor
   - `colors.rs` the toolbar's colour button and picker
   - `theme.rs` colours, fonts and text styles
+  - `pages.rs` pages within pages: where each is kept, and going from one to
+    another
   - `math.rs` formulas: TeX laid out by RaTeX (KaTeX's layout, in Rust) and
     drawn from the KaTeX fonts' outlines at the size shown. The fonts are in
     `crates/app/math/` (KaTeX, MIT; packed by `tools/katex.py`)
@@ -153,6 +155,15 @@ Clicking the icon opens the emoji picker: a filter (Enter takes the first
 match), a random emoji, the skin tone, the recent emoji and every emoji by
 category, with a button for each category at the bottom. The skin tone and the
 recent emoji are kept beside the document.
+
+`/page` makes a page inside the page and opens it. There it is a block with
+the page's icon and title: a click, or Enter with it selected, opens it. The
+path at the top leads back, as do Back in the browser and Alt+← (on a Mac only
+the path and the browser do). Each page has an address, an undo history and a
+saved document of its own (`page-<id>.notely`), and is loaded when it is
+opened. Deleting the block of a page leaves that document where it is, so that
+it can be undone. In Markdown a page is a link on a line of its own,
+`[Title](notely:<id>)`.
 
 An equation block holds a formula in TeX (`$$ … $$` in Markdown) and shows
 it typeset, centred; formulas wider than the column are drawn smaller to fit.

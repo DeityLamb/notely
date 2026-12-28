@@ -1,3 +1,7 @@
+use std::fmt;
+use std::num::ParseIntError;
+use std::str::FromStr;
+
 use crate::text::RichText;
 
 pub const MAX_INDENT: u8 = 6;
@@ -16,6 +20,8 @@ pub enum Kind {
     /// A formula: its text is the LaTeX source, shown typeset.
     Math,
     Divider,
+    /// Another page, which this one leads to.
+    Page(PageId),
 }
 
 impl Kind {
@@ -25,13 +31,44 @@ impl Kind {
 
     /// Blocks whose text can carry inline formatting.
     pub fn is_rich(self) -> bool {
-        !matches!(self, Kind::Code | Kind::Math | Kind::Divider)
+        self.has_text() && !matches!(self, Kind::Code | Kind::Math)
+    }
+
+    /// Blocks that hold text at all. The others are what they are: they are
+    /// not typed into, joined with others or turned into another type.
+    pub fn has_text(self) -> bool {
+        !matches!(self, Kind::Divider | Kind::Page(_))
+    }
+}
+
+/// What tells a page from the others: when it was made, in milliseconds
+/// since 1970. Nobody makes two at once.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct PageId(pub u64);
+
+impl PageId {
+    /// The page the app opens with, which all others are under.
+    pub const FIRST: PageId = PageId(0);
+}
+
+/// Written as in addresses and saved documents, which `parse` reads.
+impl fmt::Display for PageId {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:x}", self.0)
+    }
+}
+
+impl FromStr for PageId {
+    type Err = ParseIntError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        u64::from_str_radix(s, 16).map(PageId)
     }
 }
 
 /// What a page has besides its blocks: a title, an icon (an emoji) and a
 /// cover (the name of one of the app's covers). Each is empty when not set.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Page {
     pub title: String,
     pub icon: String,

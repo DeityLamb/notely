@@ -197,6 +197,7 @@ pub fn style(kind: Kind) -> TextStyle {
         Kind::H2 => TextStyle::new(24.0, 700.0).lh(32.0),
         Kind::H3 => TextStyle::new(20.0, 700.0).lh(28.0),
         Kind::Code | Kind::Math => TextStyle::new(13.5, 400.0).lh(21.5).mono(),
+        Kind::Page(_) => TextStyle::new(BODY, 700.0).lh(25.5),
         _ => TextStyle::new(BODY, 400.0).lh(25.5),
     }
 }

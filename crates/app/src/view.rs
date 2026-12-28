@@ -3,19 +3,20 @@
 //! the caret. See `doc.rs` for why.
 
 use notely_core::highlight::LANGUAGES;
-use notely_core::{Block, Kind, Numbering};
+use notely_core::{Block, Kind, Numbering, Page, PageId};
 use rune::{
-    Color, Cursor, Cx, El, HelpLook, Link, ScrollSpec, Side, Span, TextHighlight, Transition, Tx, col, el, icon, rich,
-    row, text, text_input,
+    Color, Cursor, Cx, El, HelpLook, Link, Side, Span, TextHighlight, Transition, Tx, col, el, icon, rich, row, text,
+    text_input,
 };
 
 use crate::doc::{Copied, Doc};
 use crate::emoji;
 use crate::icons;
 use crate::math;
+use crate::pages::shown_title;
 use crate::popups::{self, LinkUi, Picker, openable};
 use crate::theme::{self, BODY, Palette, STEP, label};
-use crate::ui::{Fade, button, popup};
+use crate::ui::{Fade, Scroll, button, popup};
 
 /// Widest the text column is, and the space beside it; the left one holds
 /// the block handles.
@@ -27,6 +28,8 @@ const ADD_WIDTH: f32 = 22.0;
 const GRIP_WIDTH: f32 = 16.0;
 const HANDLE_HEIGHT: f32 = 22.0;
 const HANDLE_GAP: f32 = 6.0;
+/// Height of the bar with the way to a page.
+const PATH_HEIGHT: f32 = 40.0;
 /// Space above the page's title, or above its icon, without a cover.
 const TOP: f32 = 56.0;
 /// Height of a page's cover, the size of its icon and of the square the
@@ -91,6 +94,7 @@ fn name(kind: Kind) -> &'static str {
         Kind::Code => "Code",
         Kind::Math => "Equation",
         Kind::Divider => "Divider",
+        Kind::Page(_) => "Page",
     }
 }
 
@@ -120,14 +124,14 @@ pub fn view(s: &Doc, cx: &mut Cx<Doc>) -> El {
         .grow(1.0)
         .shrink()
         .min_h(0.0)
-        .scroll(ScrollSpec::default())
+        .scrolls()
         .scroll_padding(32.0)
         .on_layout_tx(|s: &mut Doc, rect, tx| {
             s.viewport = rect;
             tx.live_only();
         })
-        .on_scroll_offset_state(|s: &mut Doc, _, tx| {
-            s.scrolled();
+        .on_scroll_offset_state(|s: &mut Doc, to, tx| {
+            s.scrolled(to.offset[1]);
             tx.live_only();
         })
         .child(page);
@@ -149,6 +153,7 @@ pub fn view(s: &Doc, cx: &mut Cx<Doc>) -> El {
                 tx.live_only();
             }
         })
+        .children(path(s, cx, pal))
         .child(scroll)
         .children(held(s));
     root = root
@@ -190,6 +195,51 @@ fn held(s: &Doc) -> Option<El> {
     Some(field)
 }
 
+// ---- the way to the page ----
+
+/// The pages the open one is in, to go back to: of many the first and the
+/// last ones.
+fn path(s: &Doc, cx: &Cx<Doc>, pal: &Palette) -> Option<El> {
+    const PAD: f32 = 12.0;
+    const ICON: f32 = 15.0;
+    /// Beside each title: its icon, the space around both, and the slash.
+    const BESIDE: f32 = 47.0;
+    let above = s.pages.above();
+    if above.is_empty() {
+        return None;
+    }
+    let hidden = if above.len() > 4 { 1..above.len() - 2 } else { 0..0 };
+    let shown = (above.len() - hidden.len() + 1) as f32;
+    let widest = ((cx.window_width() - 2.0 * PAD) / shown - BESIDE).clamp(0.0, 180.0);
+    let small = |s: &str, color: Color| text(s.to_owned()).font(label(13.5)).color(color);
+    let named = |page: Option<&Page>, title: &str, color: Color| {
+        let icon = page_icon(page.map_or("", |page| &page.icon), ICON, pal);
+        row().gap(6.0).center_y().child(icon).child(small(title, color).max_lines(1).ellipsis("…").max_w(widest))
+    };
+    let slash = || small("/", pal.faint).a11y_hidden();
+
+    let bar = row().key("path").role("navigation").label("Path").w_full().h(PATH_HEIGHT).shrink_by(0.0);
+    let mut bar = bar.px(PAD).gap(2.0).center_y();
+    for (n, &id) in above.iter().enumerate() {
+        if hidden.contains(&n) {
+            if n == hidden.start {
+                bar = bar.child(small("…", pal.muted).px(6.0)).child(slash());
+            }
+            continue;
+        }
+        let title = s.pages.title(id);
+        let link = button(format!("path{id}"), title, pal, move |s, tx| s.open_page(id, tx)).role("link");
+        bar = bar.child(link.h(26.0).px(6.0).child(named(s.pages.get(id), title, pal.muted))).child(slash());
+    }
+    let page = s.ed.page();
+    Some(bar.child(named(Some(page), shown_title(page), pal.fg).px(6.0)))
+}
+
+/// The icon of a page beside its title, or a sheet of paper if it has none.
+fn page_icon(emoji: &str, size: f32, pal: &Palette) -> El {
+    if emoji.is_empty() { icon(&icons::PAGE, size).color(pal.muted) } else { emoji::draw(emoji, size) }
+}
+
 // ---- the page's cover, icon and title ----
 
 fn head(s: &Doc, pal: &Palette) -> El {
@@ -213,6 +263,7 @@ fn head(s: &Doc, pal: &Palette) -> El {
             .size(ICON_BOX, ICON_BOX)
             .ml(-6.0)
             .mb(8.0)
+            .hover_fill(Color::TRANSPARENT)
             .child(emoji::draw(&page.icon, ICON_SIZE));
         // Over a cover, the icon hangs half way off its bottom edge.
         column = column.child(if covered { icon.mt(-12.0 - ICON_BOX / 2.0) } else { icon });
@@ -245,7 +296,7 @@ fn head(s: &Doc, pal: &Palette) -> El {
         .placeholder("Untitled", pal.faint)
         .selection_color(pal.select)
         .on_edit(|s: &mut Doc| &mut s.title)
-        .on_input_change(|s: &mut Doc, _| s.title_typed())
+        .on_input_change(|s: &mut Doc, tx| s.title_typed(tx))
         .on_input_key(|s: &mut Doc, ev, tx| s.title_key(ev, tx))
         .on_focus_change(|s: &mut Doc, on, tx| {
             if on {
@@ -367,10 +418,12 @@ fn document(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> El {
             );
             let math = (b.kind == Kind::Math).then(|| (s.shown_tex(i), width.to_bits(), scale.to_bits()));
             let picked = s.picked.is_some_and(|(a, z)| (a.min(z)..=a.max(z)).contains(&i));
+            // Blocks of different pages can have the same id.
+            let page = (s.pages.open(), linked_page(s, b).cloned());
             let hot = on(s.hot).then_some((s.typing, s.menu.is_some(), s.selecting));
             rune::memo(
                 format!("w{id}"),
-                (b.rev, i == 0, number, pal.dark, picked, across.contains(&i), hot, (drag, open, math)),
+                (b.rev, i == 0, number, pal.dark, picked, across.contains(&i), hot, (drag, open, math, page)),
                 build,
             )
         };
@@ -432,6 +485,7 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) 
             .center_y()
             .child(el().key(format!("d{id}")).role("separator").w_full().h(1.0).fill(pal.line)),
         Kind::Math => formula(s, i, width - indent, scale, pal),
+        Kind::Page(page) => page_link(s, id, page, pal),
         Kind::Code => code(s, i, pal),
         _ => col().key(format!("b{id}")).grow(1.0).shrink().min_w(0.0).child(lines(s, i, pal)),
     };
@@ -474,7 +528,7 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) 
     // belongs to it, less a small gap to its neighbours.
     let picked = s.picked.is_some_and(|(a, z)| (a.min(z)..=a.max(z)).contains(&i));
     let inside = s.across().is_some_and(|sel| (sel.start().block..=sel.end().block).contains(&i))
-        && matches!(b.kind, Kind::Math | Kind::Divider);
+        && (b.kind == Kind::Math || !b.kind.has_text());
     if picked || inside {
         row_ = row_.child(
             el().key(format!("p{id}"))
@@ -740,6 +794,40 @@ fn code(s: &Doc, i: usize, pal: &Palette) -> El {
         .child(options)
 }
 
+// ---- pages ----
+
+/// The page that a page block leads to.
+fn linked_page<'a>(s: &'a Doc, b: &Block) -> Option<&'a Page> {
+    match b.kind {
+        Kind::Page(id) => s.pages.get(id),
+        _ => None,
+    }
+}
+
+/// A page inside the page: its icon and title, which open it.
+fn page_link(s: &Doc, block: u32, page: PageId, pal: &Palette) -> El {
+    let title = s.pages.title(page);
+    let emoji = s.pages.get(page).map_or("", |page| &page.icon);
+    let style = theme::style(Kind::Page(page));
+    row()
+        .key(format!("b{block}"))
+        .role("link")
+        .label(format!("{title}, page"))
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .ml(-4.0)
+        .px(4.0)
+        .gap(7.0)
+        .items_start()
+        .radius(4.0)
+        .hover_fill(pal.line)
+        .cursor(Cursor::Pointer)
+        .on_background_press(move |s: &mut Doc, tx: &mut Tx| s.open_page(page, tx))
+        .child(row().h(style.line_px()).shrink_by(0.0).center_y().child(page_icon(emoji, 19.0, pal)))
+        .child(col().grow(1.0).shrink().min_w(0.0).child(text(title.to_owned()).font(style).color(pal.fg).wrap()))
+}
+
 // ---- formulas ----
 
 fn formula(s: &Doc, i: usize, width: f32, scale: f32, pal: &Palette) -> El {
@@ -829,4 +917,36 @@ fn ghost(s: &Doc, pal: &Palette) -> Option<El> {
             .inert()
             .child(words),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Env, Runtime};
+
+    use super::*;
+    use crate::pages::Pages;
+
+    /// What Rune finds wrong with the elements it is given, which it only
+    /// writes to the terminal otherwise.
+    #[test]
+    fn rune_has_no_warnings() {
+        let page = Page { title: "Title".into(), icon: "🌵".into(), cover: "ocean".into() };
+        let blocks = notely_core::markdown::parse(notely_core::WELCOME);
+        let (pages, page) = Pages::only(page, blocks);
+        let mut app = Runtime::new(Doc::new(pages, page), view, (900.0, 700.0), Env::default());
+        app.enable_key_warnings();
+        let mut time = 0.0;
+        let mut check = |change: fn(&mut Doc, &mut Tx), what: &str| {
+            app.update(change);
+            // What opens is measured in one frame and drawn in the next.
+            for _ in 0..3 {
+                time += 0.1;
+                app.frame(time);
+                assert_eq!(app.key_warnings(), Some(&[][..]), "{what}");
+            }
+        };
+        check(|_, _| {}, "the page");
+        check(emoji::picker::toggle, "the emoji picker");
+        check(|s, _| s.picker = Some(Picker::Cover), "the covers");
+    }
 }

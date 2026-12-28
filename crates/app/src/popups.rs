@@ -6,13 +6,13 @@ use std::rc::Rc;
 
 use notely_core::highlight::LANGUAGES;
 use notely_core::{Editor, Kind, Pos, Selection, mark};
-use rune::{Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, text, text_input};
+use rune::{Align, Cx, El, Key, KeyEvent, Side, TextEdit, Tx, col, el, icon, row, text, text_input};
 
 use crate::doc::{Copied, Doc, difference};
 use crate::icons;
 use crate::math;
 use crate::theme::{self, Palette, STEP, label};
-use crate::ui::{Fade, TOOL, Tool, popup, tool};
+use crate::ui::{Fade, Scroll, TOOL, Tool, popup, tool};
 use crate::view::{MATH_SIZE, WIDTH};
 
 /// Seconds the pointer rests on a link before its address is shown, and
@@ -22,20 +22,28 @@ const HOVER_HIDE: f64 = 0.25;
 /// Widest the math editor is.
 const MATH_EDITOR_WIDTH: f32 = 560.0;
 
+/// What a slash menu entry makes.
+#[derive(Clone, Copy)]
+enum Make {
+    Block(Kind),
+    Page,
+}
+
 /// Slash menu entries: label, typed shortcut shown as a hint, extra lowercase
-/// search words, and the block type they produce.
-const ITEMS: [(&str, &str, &str, Kind); 11] = [
-    ("Text", "", "paragraph plain", Kind::Paragraph),
-    ("Heading 1", "#", "h1 title", Kind::H1),
-    ("Heading 2", "##", "h2 subtitle", Kind::H2),
-    ("Heading 3", "###", "h3", Kind::H3),
-    ("Bulleted list", "-", "ul unordered", Kind::Bullet),
-    ("Numbered list", "1.", "ol ordered", Kind::Numbered),
-    ("To-do list", "[]", "todo task checkbox", Kind::Todo),
-    ("Quote", ">", "blockquote", Kind::Quote),
-    ("Code", "```", "snippet pre", Kind::Code),
-    ("Block equation", "$$", "math equation formula latex tex katex", Kind::Math),
-    ("Divider", "---", "hr rule line separator", Kind::Divider),
+/// search words, and what they make.
+const ITEMS: [(&str, &str, &str, Make); 12] = [
+    ("Text", "", "paragraph plain", Make::Block(Kind::Paragraph)),
+    ("Heading 1", "#", "h1 title", Make::Block(Kind::H1)),
+    ("Heading 2", "##", "h2 subtitle", Make::Block(Kind::H2)),
+    ("Heading 3", "###", "h3", Make::Block(Kind::H3)),
+    ("Bulleted list", "-", "ul unordered", Make::Block(Kind::Bullet)),
+    ("Numbered list", "1.", "ol ordered", Make::Block(Kind::Numbered)),
+    ("To-do list", "[]", "todo task checkbox", Make::Block(Kind::Todo)),
+    ("Page", "", "subpage child nested new", Make::Page),
+    ("Quote", ">", "blockquote", Make::Block(Kind::Quote)),
+    ("Code", "```", "snippet pre", Make::Block(Kind::Code)),
+    ("Block equation", "$$", "math equation formula latex tex katex", Make::Block(Kind::Math)),
+    ("Divider", "---", "hr rule line separator", Make::Block(Kind::Divider)),
 ];
 
 pub struct Menu {
@@ -189,7 +197,10 @@ impl Doc {
 
     fn choose(&mut self, item: usize, tx: &mut Tx) {
         if let Some(menu) = self.menu.take() {
-            self.edit(tx, |ed| ed.run_slash(menu.at, ITEMS[item].3));
+            match ITEMS[item].3 {
+                Make::Block(kind) => self.edit(tx, |ed| ed.run_slash(menu.at, kind)),
+                Make::Page => self.new_page(menu.at, tx),
+            }
         }
     }
 
@@ -610,7 +621,7 @@ pub fn language_menu(s: &Doc, pal: &Palette) -> Option<El> {
         .w(178.0)
         .preserve_focus_on_press(true)
         .child(el().w_full().px(8.0).py(5.0).mb(4.0).radius(5.0).border(1.0, pal.line).child(field))
-        .child(list.shrink().min_h(0.0).scroll(ScrollSpec::default()));
+        .child(list.shrink().min_h(0.0).scrolls());
     let menu = close_outside(menu, Some("language"), |s| s.lang = None);
     Some(menu.anchored_fit(format!("language{}", s.lang.as_ref()?.block), Side::Bottom, Align::End, 6.0))
 }

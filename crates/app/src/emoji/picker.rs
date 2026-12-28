@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, text, text_input};
+use rune::{Align, El, Key, KeyEvent, Side, TextEdit, Tx, col, el, icon, row, text, text_input};
 
 use super::{CATEGORIES, all, draw, key};
 use crate::doc::Doc;
@@ -13,7 +13,7 @@ use crate::icons;
 use crate::popups::Picker;
 use crate::storage;
 use crate::theme::{Palette, label};
-use crate::ui::{button, popup};
+use crate::ui::{Scroll, button, popup};
 
 const COLUMNS: usize = 12;
 const CELL: f32 = 32.0;
@@ -268,6 +268,17 @@ pub fn show(s: &Doc, pal: &Palette) -> El {
         );
 
     let dark = pal.dark;
+    // Rune looks for what scrolls the rows around them, not on them.
+    let rows = col()
+        .key("emoji-rows")
+        .w_full()
+        .virtual_rows(
+            picker.lines.len(),
+            CELL,
+            |s: &Doc, i| Cow::Owned(line_key(s, i)),
+            move |s: &Doc, i| line(s, i, &Palette::new(dark)),
+        )
+        .on_visible_rows(|s: &mut Doc, seen| s.emoji.scrolled(seen));
     let list = col()
         .key("emoji-list")
         .role("grid")
@@ -277,14 +288,8 @@ pub fn show(s: &Doc, pal: &Palette) -> El {
         .max_h(LIST)
         .shrink_by(0.0)
         .focus_group()
-        .scroll(ScrollSpec::default())
-        .virtual_rows(
-            picker.lines.len(),
-            CELL,
-            |s: &Doc, i| Cow::Owned(line_key(s, i)),
-            move |s: &Doc, i| line(s, i, &Palette::new(dark)),
-        )
-        .on_visible_rows(|s: &mut Doc, seen| s.emoji.scrolled(seen));
+        .scrolls()
+        .child(rows);
     let list = if picker.lines.is_empty() {
         el().w_full().h(LIST).px(PAD + 4.0).child(text("No results").font(label(13.0)).color(pal.muted))
     } else {
