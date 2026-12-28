@@ -5,16 +5,14 @@
 use std::rc::Rc;
 
 use notely_core::highlight::LANGUAGES;
-use notely_core::{mark, Editor, Kind, Pos, Selection};
-use rune::{
-    col, el, icon, row, text, text_input, Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx,
-};
+use notely_core::{Editor, Kind, Pos, Selection, mark};
+use rune::{Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, text, text_input};
 
-use crate::doc::{difference, Copied, Doc};
+use crate::doc::{Copied, Doc, difference};
 use crate::icons;
 use crate::math;
-use crate::theme::{self, label, Palette, STEP};
-use crate::ui::{popup, tool, Fade, Tool, TOOL};
+use crate::theme::{self, Palette, STEP, label};
+use crate::ui::{Fade, TOOL, Tool, popup, tool};
 use crate::view::{MATH_SIZE, WIDTH};
 
 /// Seconds the pointer rests on a link before its address is shown, and
@@ -76,11 +74,26 @@ impl LangMenu {
 pub enum LinkUi {
     Closed,
     /// The pointer is resting on a link.
-    Hover { span: Selection, url: Rc<str>, rect: [f32; 4], since: f64 },
+    Hover {
+        span: Selection,
+        url: Rc<str>,
+        rect: [f32; 4],
+        since: f64,
+    },
     /// Shows a link's address, until `leave` once the pointer has left it.
-    View { span: Selection, url: Rc<str>, rect: [f32; 4], leave: Option<f64> },
+    View {
+        span: Selection,
+        url: Rc<str>,
+        rect: [f32; 4],
+        leave: Option<f64>,
+    },
     /// Edits the address of the text in `span`. It holds the keyboard.
-    Edit { span: Selection, input: Box<TextEdit>, had_link: bool, rect: [f32; 4] },
+    Edit {
+        span: Selection,
+        input: Box<TextEdit>,
+        had_link: bool,
+        rect: [f32; 4],
+    },
 }
 
 impl LinkUi {
@@ -398,7 +411,15 @@ fn close_outside(popup: El, opener: Option<&'static str>, close: fn(&mut Doc)) -
 
 /// A line of a menu.
 fn option(key: String, active: bool, pal: &Palette) -> El {
-    row().key(key).role("option").a11y_selected(active).w_full().px(10.0).gap(10.0).center_y().radius(5.0)
+    row()
+        .key(key)
+        .role("option")
+        .a11y_selected(active)
+        .w_full()
+        .px(10.0)
+        .gap(10.0)
+        .center_y()
+        .radius(5.0)
         .fill(if active { pal.line } else { pal.line.alpha(0.0) })
         .hover_fill(pal.line)
         .cursor(rune::Cursor::Pointer)
@@ -409,13 +430,16 @@ pub fn slash_menu(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> Option<El> {
     let caret = cx.caret(&format!("f{}", s.live?))?;
     let items = menu.items.iter().enumerate().map(|(n, &i)| {
         let (name, hint, ..) = ITEMS[i];
-        option(format!("item{i}"), n == menu.active, pal).h(28.0).justify_between()
+        option(format!("item{i}"), n == menu.active, pal)
+            .h(28.0)
+            .justify_between()
             .child(text(name).font(label(14.0)).color(pal.fg))
             .child(text(hint).font(label(12.0).mono()).color(pal.muted).a11y_hidden())
             .on_press(move |s: &mut Doc, tx: &mut Tx| s.choose(i, tx))
     });
     let list = col().children(items);
-    let menu = popup("slash-menu", pal).role("listbox").label("Block types").w(252.0).keeps_text_selection().child(list);
+    let menu =
+        popup("slash-menu", pal).role("listbox").label("Block types").w(252.0).keeps_text_selection().child(list);
     Some(menu.anchored_rect(caret, Side::Bottom, Align::Start, 6.0))
 }
 
@@ -450,12 +474,16 @@ pub fn toolbar(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> Option<El> {
     let marks = s.ed.active_marks();
     let mut bar = row().gap(2.0).center_y();
     for (m, tool_) in MARKS {
-        bar = bar.child(tool(&tool_, marks & m != 0, pal, move |s: &mut Doc, tx| s.edit(tx, |ed: &mut Editor| ed.toggle_mark(m))));
+        bar = bar.child(tool(&tool_, marks & m != 0, pal, move |s: &mut Doc, tx| {
+            s.edit(tx, |ed: &mut Editor| ed.toggle_mark(m))
+        }));
     }
-    let bar = bar
-        .child(el().w(1.0).h(18.0).mx(4.0).fill(pal.line))
-        .child(crate::colors::button(s, pal))
-        .child(tool(&LINK, s.ed.link().is_some(), pal, |s: &mut Doc, tx| s.edit_link(tx)));
+    let bar = bar.child(el().w(1.0).h(18.0).mx(4.0).fill(pal.line)).child(crate::colors::button(s, pal)).child(tool(
+        &LINK,
+        s.ed.link().is_some(),
+        pal,
+        |s: &mut Doc, tx| s.edit_link(tx),
+    ));
     let bar = popup("toolbar", pal).role("toolbar").label("Formatting").keeps_text_selection().child(bar);
     Some(bar.anchored_rect(rect, Side::Top, Align::Start, 8.0))
 }
@@ -472,7 +500,11 @@ pub fn link_popup(s: &Doc, pal: &Palette) -> Option<El> {
             if shown.len() < url.len() {
                 shown.push('…');
             }
-            let mut bar = row().gap(2.0).center_y().child(globe(pal)).child(text(shown).font(label(12.5)).color(pal.muted).mr(6.0));
+            let mut bar = row()
+                .gap(2.0)
+                .center_y()
+                .child(globe(pal))
+                .child(text(shown).font(label(12.5)).color(pal.muted).mr(6.0));
             if let Some(url) = openable(url) {
                 bar = bar.child(tool(&OPEN, false, pal, move |_: &mut Doc, tx| drop(tx.open_url(&url))));
             }
@@ -489,17 +521,23 @@ pub fn link_popup(s: &Doc, pal: &Palette) -> Option<El> {
                 }
             }));
             bar = bar.child(tool(&REMOVE, false, pal, |s: &mut Doc, tx| s.apply_link(None, tx)));
-            let bar = popup("link", pal).role("group").label("Link").keeps_text_selection().child(bar)
-                .on_hover_change(|s: &mut Doc, over, tx| {
+            let bar = popup("link", pal).role("group").label("Link").keeps_text_selection().child(bar).on_hover_change(
+                |s: &mut Doc, over, tx| {
                     if let LinkUi::View { leave, .. } = &mut s.link {
                         *leave = (!over).then_some(tx.clock() + HOVER_HIDE);
                     }
-                });
+                },
+            );
             Some(bar.anchored_rect(*rect, Side::Bottom, Align::Start, 6.0))
         }
         LinkUi::Edit { input, had_link, rect, .. } => {
-            let field = text_input(input, label(14.0)).key("link-field").single_line().label("Link address").w(240.0)
-                .color(pal.fg).placeholder("Paste or type a link", pal.faint)
+            let field = text_input(input, label(14.0))
+                .key("link-field")
+                .single_line()
+                .label("Link address")
+                .w(240.0)
+                .color(pal.fg)
+                .placeholder("Paste or type a link", pal.faint)
                 .on_edit_opt(|s: &mut Doc| match &mut s.link {
                     LinkUi::Edit { input, .. } => Some(input),
                     _ => None,
@@ -515,8 +553,12 @@ pub fn link_popup(s: &Doc, pal: &Palette) -> Option<El> {
                     }
                     true
                 });
-            let mut bar = row().gap(2.0).center_y().child(globe(pal)).child(field)
-                .child(tool(&APPLY, false, pal, |s: &mut Doc, tx| s.apply_link(s.typed_link(), tx)));
+            let mut bar = row().gap(2.0).center_y().child(globe(pal)).child(field).child(tool(
+                &APPLY,
+                false,
+                pal,
+                |s: &mut Doc, tx| s.apply_link(s.typed_link(), tx),
+            ));
             if *had_link {
                 bar = bar.child(tool(&REMOVE, false, pal, |s: &mut Doc, tx| s.apply_link(None, tx)));
             }
@@ -535,8 +577,14 @@ pub fn language_menu(s: &Doc, pal: &Palette) -> Option<El> {
     let current = usize::from(s.ed.blocks()[s.index(menu.block)?].lang);
     let items = menu.items();
     let active = items.get(menu.active).map(|n| format!("language{n}")).unwrap_or_default();
-    let field = text_input(&menu.query, label(13.5)).key("language-field").single_line().label("Search languages").w_full()
-        .color(pal.fg).placeholder("Search", pal.faint).active_descendant(active)
+    let field = text_input(&menu.query, label(13.5))
+        .key("language-field")
+        .single_line()
+        .label("Search languages")
+        .w_full()
+        .color(pal.fg)
+        .placeholder("Search", pal.faint)
+        .active_descendant(active)
         .on_edit_opt(|s: &mut Doc| s.lang.as_mut().map(|menu| &mut menu.query))
         .on_input_change(|s: &mut Doc, _| {
             if let Some(menu) = &mut s.lang {
@@ -546,7 +594,9 @@ pub fn language_menu(s: &Doc, pal: &Palette) -> Option<El> {
         .on_input_key(|s: &mut Doc, ev, tx| s.language_key(ev, tx));
     let mut list = col().key("languages").role("listbox").label("Languages");
     for (k, &n) in items.iter().enumerate() {
-        let mut item = option(format!("language{n}"), k == menu.active, pal).h(24.0).justify_between()
+        let mut item = option(format!("language{n}"), k == menu.active, pal)
+            .h(24.0)
+            .justify_between()
             .child(text(LANGUAGES[n].name).font(label(13.0)).color(pal.fg));
         if n == current {
             item = item.child(icon(&icons::TICK, 13.0).color(pal.muted));
@@ -556,7 +606,9 @@ pub fn language_menu(s: &Doc, pal: &Palette) -> Option<El> {
     if items.is_empty() {
         list = list.child(text("No match").font(label(13.0)).color(pal.muted).px(10.0));
     }
-    let menu = popup("language-menu", pal).w(178.0).preserve_focus_on_press(true)
+    let menu = popup("language-menu", pal)
+        .w(178.0)
+        .preserve_focus_on_press(true)
         .child(el().w_full().px(8.0).py(5.0).mb(4.0).radius(5.0).border(1.0, pal.line).child(field))
         .child(list.shrink().min_h(0.0).scroll(ScrollSpec::default()));
     let menu = close_outside(menu, Some("language"), |s| s.lang = None);
@@ -568,18 +620,30 @@ pub fn language_menu(s: &Doc, pal: &Palette) -> Option<El> {
 pub fn math_editor(s: &Doc, pal: &Palette) -> Option<El> {
     let m = s.math.as_ref()?;
     let indent = f32::from(s.ed.blocks()[s.index(m.block)?].indent) * STEP;
-    let error = Some(&m.input.text).filter(|tex| !tex.trim().is_empty()).and_then(|tex| math::measure(tex, MATH_SIZE).err());
-    let field = text_input(&m.input, theme::style(Kind::Math)).key("math-field").label("TeX").w_full()
-        .color(pal.fg).placeholder(r"TeX, like e^{i\pi} = -1", pal.faint)
+    let error =
+        Some(&m.input.text).filter(|tex| !tex.trim().is_empty()).and_then(|tex| math::measure(tex, MATH_SIZE).err());
+    let field = text_input(&m.input, theme::style(Kind::Math))
+        .key("math-field")
+        .label("TeX")
+        .w_full()
+        .color(pal.fg)
+        .placeholder(r"TeX, like e^{i\pi} = -1", pal.faint)
         .on_edit_opt(|s: &mut Doc| s.math.as_mut().map(|m| &mut m.input))
         .on_input_change(|s: &mut Doc, tx| s.math_typed(tx))
         .on_input_key(|s: &mut Doc, ev, tx| s.math_key(ev, tx));
-    let line = row().w_full().gap(2.0)
+    let line = row()
+        .w_full()
+        .gap(2.0)
         .child(col().grow(1.0).shrink().min_w(0.0).px(8.0).py(4.0).child(field))
         .child(tool(&DONE, false, pal, |s: &mut Doc, tx| s.math_done(tx)));
-    let mut editor = popup("math-editor", pal).role("group").label("Edit equation").w((WIDTH - indent).min(MATH_EDITOR_WIDTH)).child(line);
+    let mut editor = popup("math-editor", pal)
+        .role("group")
+        .label("Edit equation")
+        .w((WIDTH - indent).min(MATH_EDITOR_WIDTH))
+        .child(line);
     if let Some(error) = error {
-        editor = editor.child(text(error).key("math-error").font(label(12.5)).color(pal.code_fg).w_full().px(8.0).pb(4.0));
+        editor =
+            editor.child(text(error).key("math-error").font(label(12.5)).color(pal.code_fg).w_full().px(8.0).pb(4.0));
     }
     let editor = close_outside(editor, None, |s| s.math = None);
     Some(editor.fade().anchored(format!("b{}", m.block), Side::Bottom, Align::Start, 2.0))

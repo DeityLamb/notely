@@ -1,9 +1,9 @@
 //! Pieces the app's popups and bars are made of.
 
-use rune::{col, el, icon, Curve, Cursor, Easing, El, Icon, Transition, Tx};
+use rune::{Cursor, Curve, Easing, El, Icon, Transition, Tx, col, el, icon};
 
 use crate::doc::Doc;
-use crate::theme::{Palette, FADE};
+use crate::theme::{FADE, Palette};
 
 /// Side of a toolbar button.
 pub const TOOL: f32 = 28.0;
@@ -49,12 +49,25 @@ fn command_key() -> &'static str {
 }
 
 /// Something to press, called `name`.
-pub fn button(key: impl Into<String>, name: impl Into<String>, pal: &Palette, press: impl Fn(&mut Doc, &mut Tx) + 'static) -> El {
+pub fn button(
+    key: impl Into<String>,
+    name: impl Into<String>,
+    pal: &Palette,
+    press: impl Fn(&mut Doc, &mut Tx) + 'static,
+) -> El {
     let name = name.into();
-    el().key(key.into()).role("button").label(name.clone()).focusable(true).preserve_focus_on_press(true)
-        .center().radius(5.0).hover_fill(pal.line).cursor(Cursor::Pointer)
+    el().key(key.into())
+        .role("button")
+        .label(name.clone())
+        .focusable(true)
+        .preserve_focus_on_press(true)
+        .center()
+        .radius(5.0)
+        .hover_fill(pal.line)
+        .cursor(Cursor::Pointer)
         .on_press(move |s: &mut Doc, tx: &mut Tx| press(s, tx))
-        .help(name).help_above()
+        .help(name)
+        .help_above()
 }
 
 /// The plate of a popup: flat, with an outline.

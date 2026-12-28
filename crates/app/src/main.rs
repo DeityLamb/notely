@@ -28,15 +28,11 @@ fn app(init: fn() -> Doc) -> App<Doc> {
         poll: Some(Doc::poll),
         ..AppSpec::new("Notely", (900.0, 700.0), init, view::view)
     };
-    App::new(spec)
-        .app_id("notely")
-        .on_quit(|s, _| s.save())
-        .on_close(|s, _| s.save())
-        .on_visibility(|s, shown, _| {
-            if !shown {
-                s.save();
-            }
-        })
+    App::new(spec).app_id("notely").on_quit(|s, _| s.save()).on_close(|s, _| s.save()).on_visibility(|s, shown, _| {
+        if !shown {
+            s.save();
+        }
+    })
 }
 
 fn main() {

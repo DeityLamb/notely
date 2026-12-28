@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use ratex_font::FontId;
-use ratex_layout::{layout, to_display_list, LayoutOptions};
+use ratex_layout::{LayoutOptions, layout, to_display_list};
 use ratex_types::display_item::{DisplayItem, DisplayList};
 use ratex_types::path_command::PathCommand;
 use rune::Pixels;
@@ -176,9 +176,16 @@ fn render(list: &DisplayList, em: f32, color: u32) -> Option<(Pixmap, f32)> {
                 let dash = if *dashed { (4.0 * thickness).max(2.0) } else { width };
                 let mut from = x;
                 while from < x + width {
-                    let rect = tiny_skia::Rect::from_xywh(from, y - thickness / 2.0, dash.min(x + width - from), thickness);
+                    let rect =
+                        tiny_skia::Rect::from_xywh(from, y - thickness / 2.0, dash.min(x + width - from), thickness);
                     if let Some(rect) = rect {
-                        pixmap.fill_path(&PathBuilder::from_rect(rect), &paint(color), FillRule::Winding, Transform::identity(), None);
+                        pixmap.fill_path(
+                            &PathBuilder::from_rect(rect),
+                            &paint(color),
+                            FillRule::Winding,
+                            Transform::identity(),
+                            None,
+                        );
                     }
                     from += 2.0 * dash;
                 }
@@ -186,7 +193,13 @@ fn render(list: &DisplayList, em: f32, color: u32) -> Option<(Pixmap, f32)> {
             DisplayItem::Rect { x, y, width, height, color } => {
                 let (x, y) = at(*x, *y);
                 if let Some(rect) = tiny_skia::Rect::from_xywh(x, y, *width as f32 * em, *height as f32 * em) {
-                    pixmap.fill_path(&PathBuilder::from_rect(rect), &paint(color), FillRule::Winding, Transform::identity(), None);
+                    pixmap.fill_path(
+                        &PathBuilder::from_rect(rect),
+                        &paint(color),
+                        FillRule::Winding,
+                        Transform::identity(),
+                        None,
+                    );
                 }
             }
             DisplayItem::Path { x, y, commands, fill, color } => {
@@ -202,7 +215,9 @@ fn render(list: &DisplayList, em: f32, color: u32) -> Option<(Pixmap, f32)> {
                 // stretched arrow can wind either way, and a tall delimiter
                 // draws its stem over its outline.
                 let mut start = 0;
-                for end in (1..=commands.len()).filter(|&i| i == commands.len() || matches!(commands[i], PathCommand::MoveTo { .. })) {
+                for end in (1..=commands.len())
+                    .filter(|&i| i == commands.len() || matches!(commands[i], PathCommand::MoveTo { .. }))
+                {
                     if let Some(path) = path(&commands[start..end], x, y, em) {
                         pixmap.fill_path(&path, &paint(color), FillRule::EvenOdd, Transform::identity(), None);
                     }

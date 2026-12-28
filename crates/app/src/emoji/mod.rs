@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::OnceLock;
 
-use rune::{el, El, IconSource, OwnedIcon};
+use rune::{El, IconSource, OwnedIcon, el};
 
 use crate::theme::label;
 
@@ -111,7 +111,8 @@ pub fn icon(text: &str) -> Option<IconSource> {
     }
     let name = key(text);
     let svg = *svgs().get(&name)?;
-    let icon = ICONS.with_borrow_mut(|icons| icons.entry(name.clone()).or_insert_with(|| OwnedIcon::svg(name, svg)).clone());
+    let icon =
+        ICONS.with_borrow_mut(|icons| icons.entry(name.clone()).or_insert_with(|| OwnedIcon::svg(name, svg)).clone());
     Some(IconSource::Dynamic(icon))
 }
 

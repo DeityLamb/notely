@@ -5,16 +5,17 @@
 use notely_core::highlight::LANGUAGES;
 use notely_core::{Block, Kind, Numbering};
 use rune::{
-    col, el, icon, rich, row, text, text_input, Color, Cursor, Cx, El, HelpLook, Link, ScrollSpec, Side, Span, TextHighlight, Transition, Tx,
+    Color, Cursor, Cx, El, HelpLook, Link, ScrollSpec, Side, Span, TextHighlight, Transition, Tx, col, el, icon, rich,
+    row, text, text_input,
 };
 
 use crate::doc::{Copied, Doc};
 use crate::emoji;
 use crate::icons;
 use crate::math;
-use crate::popups::{self, openable, LinkUi, Picker};
-use crate::theme::{self, label, Palette, BODY, STEP};
-use crate::ui::{button, popup, Fade};
+use crate::popups::{self, LinkUi, Picker, openable};
+use crate::theme::{self, BODY, Palette, STEP, label};
+use crate::ui::{Fade, button, popup};
 
 /// Widest the text column is, and the space beside it; the left one holds
 /// the block handles.
@@ -100,12 +101,25 @@ pub fn view(s: &Doc, cx: &mut Cx<Doc>) -> El {
     cx.no_focus_rescue();
     cx.foreground(pal.fg);
     cx.focus_ring(2.0, 1.0, pal.accent);
-    cx.help_look(HelpLook::system(pal.dark).fill(pal.bg).ink(pal.fg).ring(1.0, pal.line).font(label(12.5)).delay(0.4).side(Side::Top));
+    cx.help_look(
+        HelpLook::system(pal.dark)
+            .fill(pal.bg)
+            .ink(pal.fg)
+            .ring(1.0, pal.line)
+            .font(label(12.5))
+            .delay(0.4)
+            .side(Side::Top),
+    );
     // What fades says so: text is there at once.
     cx.default_transition(Transition::none());
 
     let page = col().key("page").w_full().min_h_frac(1.0).child(head(s, pal)).child(document(s, cx, pal));
-    let scroll = col().key("scroll").w_full().grow(1.0).shrink().min_h(0.0)
+    let scroll = col()
+        .key("scroll")
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
         .scroll(ScrollSpec::default())
         .scroll_padding(32.0)
         .on_layout_tx(|s: &mut Doc, rect, tx| {
@@ -117,7 +131,11 @@ pub fn view(s: &Doc, cx: &mut Cx<Doc>) -> El {
             tx.live_only();
         })
         .child(page);
-    let mut root = col().key("root").w_full().h_full().fill(pal.bg)
+    let mut root = col()
+        .key("root")
+        .w_full()
+        .h_full()
+        .fill(pal.bg)
         .on_any_press(|s: &mut Doc, _, p, tx| s.pressed(p.window_x, p.window_y, tx))
         .on_touch(|s: &mut Doc, _, tx| {
             s.touch = true;
@@ -154,8 +172,14 @@ fn held(s: &Doc) -> Option<El> {
         return None;
     }
     // Not `opacity(0.0)`: Rune gives no focus to what isn't shown.
-    let field = text_input(&s.held, label(14.0)).key("held").label("Selected text").absolute(0.0, 0.0).w(1.0).h(1.0)
-        .color(Color::TRANSPARENT).caret(Color::TRANSPARENT, Color::TRANSPARENT)
+    let field = text_input(&s.held, label(14.0))
+        .key("held")
+        .label("Selected text")
+        .absolute(0.0, 0.0)
+        .w(1.0)
+        .h(1.0)
+        .color(Color::TRANSPARENT)
+        .caret(Color::TRANSPARENT, Color::TRANSPARENT)
         .return_inserts_newline(true)
         .without_field_menu()
         .on_edit(|s: &mut Doc| &mut s.held)
@@ -171,31 +195,55 @@ fn held(s: &Doc) -> Option<El> {
 fn head(s: &Doc, pal: &Palette) -> El {
     let page = s.ed.page();
     let covered = !page.cover.is_empty();
-    let mut head = col().key("head").w_full().items_center().hover_group()
+    let mut head = col()
+        .key("head")
+        .w_full()
+        .items_center()
+        .hover_group()
         // A press on nothing in particular leaves the keyboard in the text.
         .on_background_press(|s: &mut Doc, tx: &mut Tx| s.show(tx));
     if covered {
         head = head.child(cover(s, pal));
     }
-    let mut column = col().key("head-column").w_full().max_w(WIDTH + 2.0 * MARGIN).px(MARGIN).pt(if covered { 12.0 } else { TOP });
+    let mut column =
+        col().key("head-column").w_full().max_w(WIDTH + 2.0 * MARGIN).px(MARGIN).pt(if covered { 12.0 } else { TOP });
     if !page.icon.is_empty() {
         let toggle = |s: &mut Doc, tx: &mut Tx| emoji::picker::toggle(s, tx);
-        let icon = button("icon", "Page icon", pal, toggle).size(ICON_BOX, ICON_BOX).ml(-6.0).mb(8.0).child(emoji::draw(&page.icon, ICON_SIZE));
+        let icon = button("icon", "Page icon", pal, toggle)
+            .size(ICON_BOX, ICON_BOX)
+            .ml(-6.0)
+            .mb(8.0)
+            .child(emoji::draw(&page.icon, ICON_SIZE));
         // Over a cover, the icon hangs half way off its bottom edge.
         column = column.child(if covered { icon.mt(-12.0 - ICON_BOX / 2.0) } else { icon });
     }
     let add = |key: &'static str, name: &'static str, change: fn(&mut Doc, usize)| {
-        button(key, name, pal, move |s, tx| change(s, tx.unix_ms() as usize)).h(28.0).px(8.0)
-            .child(text(name).font(label(13.5)).color(pal.muted)).group_opacity(0.0, 1.0)
+        button(key, name, pal, move |s, tx| change(s, tx.unix_ms() as usize))
+            .h(28.0)
+            .px(8.0)
+            .child(text(name).font(label(13.5)).color(pal.muted))
+            .group_opacity(0.0, 1.0)
     };
     // New icons and covers are picked at random, as in Notion.
-    let icon = page.icon.is_empty().then(|| add("add-icon", "Add icon", |s, n| s.set_page(|p| p.icon = emoji::random(n).to_owned())));
-    let cover = (!covered).then(|| add("add-cover", "Add cover", |s, n| s.set_page(|p| p.cover = theme::COVERS[n % theme::COVERS.len()].0.to_owned())));
+    let icon = page
+        .icon
+        .is_empty()
+        .then(|| add("add-icon", "Add icon", |s, n| s.set_page(|p| p.icon = emoji::random(n).to_owned())));
+    let cover = (!covered).then(|| {
+        add("add-cover", "Add cover", |s, n| {
+            s.set_page(|p| p.cover = theme::COVERS[n % theme::COVERS.len()].0.to_owned())
+        })
+    });
     if icon.is_some() || cover.is_some() {
         column = column.child(row().ml(-6.0).mb(6.0).gap(4.0).children(icon).children(cover));
     }
-    let title = text_input(&s.title, theme::title()).key("title").label("Page title").w_full()
-        .color(pal.fg).placeholder("Untitled", pal.faint).selection_color(pal.select)
+    let title = text_input(&s.title, theme::title())
+        .key("title")
+        .label("Page title")
+        .w_full()
+        .color(pal.fg)
+        .placeholder("Untitled", pal.faint)
+        .selection_color(pal.select)
         .on_edit(|s: &mut Doc| &mut s.title)
         .on_input_change(|s: &mut Doc, _| s.title_typed())
         .on_input_key(|s: &mut Doc, ev, tx| s.title_key(ev, tx))
@@ -205,24 +253,38 @@ fn head(s: &Doc, pal: &Palette) -> El {
                 tx.clear_text_selection();
             }
         });
-    head.child(column.child(el().key("title-heading").role("heading").level(1).label(page.title.as_str()).w_full().mb(20.0).child(title)))
+    head.child(column.child(
+        el().key("title-heading").role("heading").level(1).label(page.title.as_str()).w_full().mb(20.0).child(title),
+    ))
 }
 
 /// A page's cover: one colour, or a gradient from its top left corner to
 /// its bottom right one.
 fn cover(s: &Doc, pal: &Palette) -> El {
     let on = |key: &'static str, name: &'static str, press: fn(&mut Doc)| {
-        button(key, name, pal, move |s, _| press(s)).h(26.0).px(8.0).fill(pal.bg)
+        button(key, name, pal, move |s, _| press(s))
+            .h(26.0)
+            .px(8.0)
+            .fill(pal.bg)
             .child(text(name).font(label(13.5)).color(pal.muted))
     };
-    let buttons = row().gap(6.0)
+    let buttons = row()
+        .gap(6.0)
         .child(on("change-cover", "Change cover", |s| {
             s.picker = if s.picker == Some(Picker::Cover) { None } else { Some(Picker::Cover) };
         }))
         .child(on("remove-cover", "Remove", |s| s.set_page(|page| page.cover.clear())));
     let open = s.picker == Some(Picker::Cover);
     let buttons = if open { buttons } else { buttons.group_opacity(0.0, 1.0) };
-    let column = row().w_full().max_w(WIDTH + 2.0 * MARGIN).h_full().px(MARGIN).pb(12.0).justify_end().items_end().child(buttons);
+    let column = row()
+        .w_full()
+        .max_w(WIDTH + 2.0 * MARGIN)
+        .h_full()
+        .px(MARGIN)
+        .pb(12.0)
+        .justify_end()
+        .items_end()
+        .child(buttons);
     let band = painted(&s.ed.page().cover).key("cover").w_full().h(COVER_HEIGHT).items_center().hover_group();
     band.child(column)
 }
@@ -239,16 +301,28 @@ fn covers(s: &Doc, pal: &Palette) -> El {
         s.picker = None;
         s.set_page(|page| page.cover.clear());
     };
-    let mut list = popup("cover-picker", pal).role("dialog").label("Choose a cover").padding(8.0).gap(4.0)
-        .child(button("no-cover", "Remove cover", pal, remove).h(26.0).w_fit().px(8.0).border(1.0, pal.line)
-            .child(text("Remove").font(label(13.0)).color(pal.muted)));
+    let mut list = popup("cover-picker", pal).role("dialog").label("Choose a cover").padding(8.0).gap(4.0).child(
+        button("no-cover", "Remove cover", pal, remove)
+            .h(26.0)
+            .w_fit()
+            .px(8.0)
+            .border(1.0, pal.line)
+            .child(text("Remove").font(label(13.0)).color(pal.muted)),
+    );
     for (n, line) in theme::COVERS.chunks(4).enumerate() {
         let cells = line.iter().map(|&(name, ..)| {
             let on = s.ed.page().cover == name;
             let set = move |s: &mut Doc, _: &mut Tx| s.set_page(|page| page.cover = name.to_owned());
-            let cell = button(format!("cover-{name}"), format!("{name} cover"), pal, set).size(76.0, 44.0).radius(0.0).checked(on)
+            let cell = button(format!("cover-{name}"), format!("{name} cover"), pal, set)
+                .size(76.0, 44.0)
+                .radius(0.0)
+                .checked(on)
                 .child(painted(name).size(76.0, 44.0));
-            if on { cell.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).border(2.0, pal.accent)) } else { cell }
+            if on {
+                cell.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).border(2.0, pal.accent))
+            } else {
+                cell
+            }
         });
         list = list.child(row().key(format!("covers{n}")).gap(4.0).children(cells));
     }
@@ -286,11 +360,19 @@ fn document(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> El {
         } else {
             let on = |what: Option<u32>| what == Some(id);
             let drag = s.moving.as_ref().map(|m| (m.blocks.contains(&i), m.to == i, m.blocks.clone().contains(&m.to)));
-            let open = (on(s.lang.as_ref().map(|m| m.block)), on(s.math.as_ref().map(|m| m.block)), s.copied.is_some_and(|(c, _)| c == Copied::Code(id)));
+            let open = (
+                on(s.lang.as_ref().map(|m| m.block)),
+                on(s.math.as_ref().map(|m| m.block)),
+                s.copied.is_some_and(|(c, _)| c == Copied::Code(id)),
+            );
             let math = (b.kind == Kind::Math).then(|| (s.shown_tex(i), width.to_bits(), scale.to_bits()));
             let picked = s.picked.is_some_and(|(a, z)| (a.min(z)..=a.max(z)).contains(&i));
             let hot = on(s.hot).then_some((s.typing, s.menu.is_some(), s.selecting));
-            rune::memo(format!("w{id}"), (b.rev, i == 0, number, pal.dark, picked, across.contains(&i), hot, (drag, open, math)), build)
+            rune::memo(
+                format!("w{id}"),
+                (b.rev, i == 0, number, pal.dark, picked, across.contains(&i), hot, (drag, open, math)),
+                build,
+            )
         };
         // Items that follow each other are one list.
         if b.kind.is_list() {
@@ -303,7 +385,14 @@ fn document(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> El {
     if s.moving.as_ref().is_some_and(|m| m.to == blocks.len() && m.blocks.end != m.to) {
         column = column.child(el().h(0.0).w_full().child(drop_bar(pal)));
     }
-    col().key("doc").role("main").label("Document").w_full().grow(1.0).items_center().pb(cx.window_size().1 * 0.4)
+    col()
+        .key("doc")
+        .role("main")
+        .label("Document")
+        .w_full()
+        .grow(1.0)
+        .items_center()
+        .pb(cx.window_size().1 * 0.4)
         .selection_group(true)
         .on_selection_change(|s: &mut Doc, change, tx| match change.selection() {
             _ if change.dragging() => s.selecting = true,
@@ -315,7 +404,11 @@ fn document(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> El {
             _ => s.selecting = false,
         })
         // Behind the blocks: a press on text never reaches it.
-        .child(el().key("beside").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_drag(|s: &mut Doc, d, tx| s.beside(d, tx)))
+        .child(
+            el().key("beside")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .on_drag(|s: &mut Doc, d, tx| s.beside(d, tx)),
+        )
         .child(column)
 }
 
@@ -332,7 +425,11 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) 
     let line = theme::style(b.kind).line_px();
 
     let body = match b.kind {
-        Kind::Divider => row().key(format!("b{id}")).grow(1.0).h(BODY).center_y()
+        Kind::Divider => row()
+            .key(format!("b{id}"))
+            .grow(1.0)
+            .h(BODY)
+            .center_y()
             .child(el().key(format!("d{id}")).role("separator").w_full().h(1.0).fill(pal.line)),
         Kind::Math => formula(s, i, width - indent, scale, pal),
         Kind::Code => code(s, i, pal),
@@ -346,25 +443,29 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) 
     };
     // Around static text Rune drops this, around a field it ignores the
     // field's own role.
-    let body = if level > 0 && s.live == Some(id) { body.role("heading").level(level).label(b.text.as_str()) } else { body };
+    let body =
+        if level > 0 && s.live == Some(id) { body.role("heading").level(level).label(b.text.as_str()) } else { body };
 
-    let mut row_ = row().key(format!("w{id}")).w_full().pl(MARGIN + indent).pr(MARGIN).pt(above).pb(below)
-        .on_hover_change(move |s: &mut Doc, over, _| {
-            if over {
-                s.hot = Some(id);
-            } else if s.hot == Some(id) {
-                s.hot = None;
-            }
-        });
+    let mut row_ =
+        row().key(format!("w{id}")).w_full().pl(MARGIN + indent).pr(MARGIN).pt(above).pb(below).on_hover_change(
+            move |s: &mut Doc, over, _| {
+                if over {
+                    s.hot = Some(id);
+                } else if s.hot == Some(id) {
+                    s.hot = None;
+                }
+            },
+        );
     let gutter = || row().w(STEP).h(line).shrink_by(0.0).center_y();
     row_ = match b.kind {
-        Kind::Bullet => row_.role("listitem")
+        Kind::Bullet => row_
+            .role("listitem")
             .child(gutter().justify_center().a11y_hidden().child(el().size(5.2, 5.2).radius(2.6).mt(2.0).fill(pal.fg))),
-        Kind::Numbered => row_.role("listitem")
-            .child(gutter().justify_end().pr(6.0).child(text(format!("{number}.")).font(theme::style(b.kind)).color(pal.fg))),
+        Kind::Numbered => row_.role("listitem").child(
+            gutter().justify_end().pr(6.0).child(text(format!("{number}.")).font(theme::style(b.kind)).color(pal.fg)),
+        ),
         Kind::Todo => row_.role("listitem").child(gutter().pl(3.0).child(checkbox(b, pal))),
-        Kind::Quote => row_.role("blockquote")
-            .child(el().w(3.0).mr(13.0).shrink_by(0.0).self_stretch().fill(pal.fg)),
+        Kind::Quote => row_.role("blockquote").child(el().w(3.0).mr(13.0).shrink_by(0.0).self_stretch().fill(pal.fg)),
         _ => row_,
     };
     row_ = row_.child(body);
@@ -372,10 +473,17 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) 
     // The selection of whole blocks, over the block with the space that
     // belongs to it, less a small gap to its neighbours.
     let picked = s.picked.is_some_and(|(a, z)| (a.min(z)..=a.max(z)).contains(&i));
-    let inside = s.across().is_some_and(|sel| (sel.start().block..=sel.end().block).contains(&i)) && matches!(b.kind, Kind::Math | Kind::Divider);
+    let inside = s.across().is_some_and(|sel| (sel.start().block..=sel.end().block).contains(&i))
+        && matches!(b.kind, Kind::Math | Kind::Divider);
     if picked || inside {
-        row_ = row_.child(el().key(format!("p{id}")).pin(Some(MARGIN + indent - 4.0), Some(2.0), Some(MARGIN - 4.0), Some(2.0))
-            .radius(3.0).fill(pal.picked).inert().fade());
+        row_ = row_.child(
+            el().key(format!("p{id}"))
+                .pin(Some(MARGIN + indent - 4.0), Some(2.0), Some(MARGIN - 4.0), Some(2.0))
+                .radius(3.0)
+                .fill(pal.picked)
+                .inert()
+                .fade(),
+        );
     }
     if let Some(moving) = &s.moving {
         if moving.blocks.contains(&i) {
@@ -407,25 +515,49 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) 
 /// Not for screen readers: the keyboard does the same, and they would come
 /// and go under the pointer.
 fn handles(id: u32, pal: &Palette) -> El {
-    let add = el().key(format!("add{id}")).size(ADD_WIDTH, HANDLE_HEIGHT).center().radius(4.0).hover_fill(pal.line).cursor(Cursor::Pointer)
+    let add = el()
+        .key(format!("add{id}"))
+        .size(ADD_WIDTH, HANDLE_HEIGHT)
+        .center()
+        .radius(4.0)
+        .hover_fill(pal.line)
+        .cursor(Cursor::Pointer)
         .child(icon(&icons::PLUS, 16.0).color(pal.faint))
-        .help("Add a block below").help_above()
+        .help("Add a block below")
+        .help_above()
         .on_background_press(move |s: &mut Doc, tx: &mut Tx| {
             if let Some(i) = s.index(id) {
                 s.edit(tx, |ed| ed.add_below(i));
             }
         });
-    let grip = el().key(format!("grip{id}")).size(GRIP_WIDTH, HANDLE_HEIGHT).center().radius(4.0).hover_fill(pal.line).cursor(Cursor::Grab)
+    let grip = el()
+        .key(format!("grip{id}"))
+        .size(GRIP_WIDTH, HANDLE_HEIGHT)
+        .center()
+        .radius(4.0)
+        .hover_fill(pal.line)
+        .cursor(Cursor::Grab)
         .child(icon(&icons::GRIP, 16.0).color(pal.faint))
-        .help("Drag to move, click to select").help_above()
+        .help("Drag to move, click to select")
+        .help_above()
         .on_drag(move |s: &mut Doc, d, tx| s.grip(id, d, tx));
     row().key(format!("h{id}")).center_y().a11y_hidden().preserve_focus_on_press(true).fade().child(add).child(grip)
 }
 
 fn checkbox(b: &Block, pal: &Palette) -> El {
     let id = b.id;
-    let tick = el().key(format!("c{id}")).role("checkbox").label("Done").checked(b.checked).focusable(true).preserve_focus_on_press(true)
-        .size(16.0, 16.0).radius(3.0).center().hit_slop(4.0).cursor(Cursor::Pointer)
+    let tick = el()
+        .key(format!("c{id}"))
+        .role("checkbox")
+        .label("Done")
+        .checked(b.checked)
+        .focusable(true)
+        .preserve_focus_on_press(true)
+        .size(16.0, 16.0)
+        .radius(3.0)
+        .center()
+        .hit_slop(4.0)
+        .cursor(Cursor::Pointer)
         .on_press(move |s: &mut Doc| {
             if let Some(i) = s.index(id) {
                 s.ed.toggle_todo(i);
@@ -454,9 +586,13 @@ fn lines(s: &Doc, i: usize, pal: &Palette) -> El {
     };
 
     let spans: Vec<Span> = theme::spans(b, pal, !live);
-    let mut fixed = rich(b.text.as_str().to_owned(), spans).key(format!("r{id}")).font(style)
+    let mut fixed = rich(b.text.as_str().to_owned(), spans)
+        .key(format!("r{id}"))
+        .font(style)
         .color(if live { Color::TRANSPARENT } else { pal.fg })
-        .selectable(true).drag_selection(false).selection_color(pal.select)
+        .selectable(true)
+        .drag_selection(false)
+        .selection_color(pal.select)
         .hit_slop_xy(0.0, 4.0)
         // A click. A drag or a double-click leaves a selection, which
         // `on_selection_change` hears. Not `on_press`: that makes the block a
@@ -505,8 +641,12 @@ fn lines(s: &Doc, i: usize, pal: &Palette) -> El {
         return col().w_full().child(wrapped(fixed, b));
     }
 
-    let mut field = text_input(&s.field, style).key(format!("f{id}")).label(name(b.kind))
-        .color(pal.fg).selection_color(pal.select).placeholder(hint(b.kind), pal.faint)
+    let mut field = text_input(&s.field, style)
+        .key(format!("f{id}"))
+        .label(name(b.kind))
+        .color(pal.fg)
+        .selection_color(pal.select)
+        .placeholder(hint(b.kind), pal.faint)
         .spans(theme::spans(b, pal, true))
         .strikes(theme::strikes(b, pal))
         .multi_caret_click(false)
@@ -545,20 +685,23 @@ fn code(s: &Doc, i: usize, pal: &Palette) -> El {
     let b = &s.ed.blocks()[i];
     let id = b.id;
     let text_ = lines(s, i, pal);
-    let text_ = if b.nowrap {
-        col().key(format!("s{id}")).w_full().scroll_x().child(text_)
-    } else {
-        text_
-    };
-    let language = button(format!("language{id}"), "Language", pal, move |s, tx| s.toggle_languages(id, tx)).h(HANDLE_HEIGHT).px(8.0)
-        .a11y_value(language_name(b)).child(text(language_name(b)).font(label(12.0)).color(pal.muted));
+    let text_ = if b.nowrap { col().key(format!("s{id}")).w_full().scroll_x().child(text_) } else { text_ };
+    let language = button(format!("language{id}"), "Language", pal, move |s, tx| s.toggle_languages(id, tx))
+        .h(HANDLE_HEIGHT)
+        .px(8.0)
+        .a11y_value(language_name(b))
+        .child(text(language_name(b)).font(label(12.0)).color(pal.muted));
     let wrap = button(format!("wrap{id}"), "Wrap lines", pal, move |s, _| {
         if let Some(i) = s.index(id) {
             s.ed.toggle_wrap(i);
         }
     });
     // Lit while lines are wrapped.
-    let wrap = wrap.size(26.0, HANDLE_HEIGHT).checked(!b.nowrap).child(icon(&icons::WRAP, 14.0).color(if b.nowrap { pal.faint } else { pal.fg }));
+    let wrap = wrap.size(26.0, HANDLE_HEIGHT).checked(!b.nowrap).child(icon(&icons::WRAP, 14.0).color(if b.nowrap {
+        pal.faint
+    } else {
+        pal.fg
+    }));
     let copied = matches!(s.copied, Some((Copied::Code(block), _)) if block == id);
     let copy = button(format!("copy{id}"), if copied { "Copied" } else { "Copy code" }, pal, move |s, tx| {
         if let Some(i) = s.index(id) {
@@ -566,14 +709,35 @@ fn code(s: &Doc, i: usize, pal: &Palette) -> El {
             s.copied(Copied::Code(id), tx);
         }
     });
-    let copy = copy.size(26.0, HANDLE_HEIGHT).child(icon(if copied { &icons::TICK } else { &icons::COPY }, 14.0).color(pal.muted));
+    let copy = copy
+        .size(26.0, HANDLE_HEIGHT)
+        .child(icon(if copied { &icons::TICK } else { &icons::COPY }, 14.0).color(pal.muted));
     // A plate of the block's own colour hides the code underneath.
-    let options = row().key(format!("o{id}")).pin(None, Some(3.0), Some(3.0), None).padding(3.0).radius(5.0).fill(pal.code_bg)
-        .child(language).child(wrap).child(copy);
+    let options = row()
+        .key(format!("o{id}"))
+        .pin(None, Some(3.0), Some(3.0), None)
+        .padding(3.0)
+        .radius(5.0)
+        .fill(pal.code_bg)
+        .child(language)
+        .child(wrap)
+        .child(copy);
     let open = s.lang.as_ref().is_some_and(|menu| menu.block == id);
     let options = if open { options } else { options.group_opacity(0.0, 1.0) };
-    col().key(format!("b{id}")).grow(1.0).shrink().min_w(0.0).px(CODE_PAD.0).py(CODE_PAD.1).radius(CODE_RADIUS).fill(pal.code_bg)
-        .role("group").label("Code").hover_group().child(text_).child(options)
+    col()
+        .key(format!("b{id}"))
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .px(CODE_PAD.0)
+        .py(CODE_PAD.1)
+        .radius(CODE_RADIUS)
+        .fill(pal.code_bg)
+        .role("group")
+        .label("Code")
+        .hover_group()
+        .child(text_)
+        .child(options)
 }
 
 // ---- formulas ----
@@ -589,7 +753,14 @@ fn formula(s: &Doc, i: usize, width: f32, scale: f32, pal: &Palette) -> El {
     };
     let edited = s.math.as_ref().is_some_and(|m| m.block == id);
     let plate = pal.code_bg.alpha(0.6);
-    let body = col().key(format!("b{id}")).grow(1.0).shrink().min_w(0.0).radius(CODE_RADIUS).cursor(Cursor::Pointer).on_background_press(open);
+    let body = col()
+        .key(format!("b{id}"))
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .radius(CODE_RADIUS)
+        .cursor(Cursor::Pointer)
+        .on_background_press(open);
     if tex.trim().is_empty() {
         let hint = text("Add a TeX equation").font(label(14.0)).color(pal.muted);
         body.role("img").label("Empty equation").h(48.0).px(CODE_PAD.0).justify_center().fill(pal.code_bg).child(hint)
@@ -597,16 +768,28 @@ fn formula(s: &Doc, i: usize, width: f32, scale: f32, pal: &Palette) -> El {
         match math::measure(tex, MATH_SIZE) {
             Ok((w, h)) => {
                 let size = MATH_SIZE * (width / w).min(MATH_MAX_HEIGHT / h).min(1.0);
-                let rgb = u32::from_str_radix(pal.fg.hex().trim_start_matches('#').get(..6).unwrap_or("0"), 16).unwrap_or(0);
+                let rgb =
+                    u32::from_str_radix(pal.fg.hex().trim_start_matches('#').get(..6).unwrap_or("0"), 16).unwrap_or(0);
                 let drawn = math::image(tex, size, scale, rgb).map(|image| {
                     let (w, h) = image.size;
                     el().size(w, h).shrink_by(0.0).pixels(&image.pixels).my(-image.pad)
                 });
-                body.role("img").label(format!("Equation: {tex}")).py(MATH_PAD).items_center().hover_fill(plate)
-                    .fill(if edited { plate } else { plate.alpha(0.0) }).children(drawn)
+                body.role("img")
+                    .label(format!("Equation: {tex}"))
+                    .py(MATH_PAD)
+                    .items_center()
+                    .hover_fill(plate)
+                    .fill(if edited { plate } else { plate.alpha(0.0) })
+                    .children(drawn)
             }
             // Its TeX, with a line below saying what is wrong with it.
-            Err(error) => body.role("img").label(format!("Invalid equation: {tex}")).px(CODE_PAD.0).py(CODE_PAD.1).gap(6.0).fill(pal.code_bg)
+            Err(error) => body
+                .role("img")
+                .label(format!("Invalid equation: {tex}"))
+                .px(CODE_PAD.0)
+                .py(CODE_PAD.1)
+                .gap(6.0)
+                .fill(pal.code_bg)
                 .child(text(tex.to_owned()).font(theme::style(Kind::Math)).color(pal.fg).w_full())
                 .child(text(error).font(label(12.5)).color(pal.code_fg).w_full()),
         }
@@ -634,5 +817,16 @@ fn ghost(s: &Doc, pal: &Palette) -> Option<El> {
     }
     let words = text(words).font(theme::style(b.kind)).color(pal.fg).single_line();
     let [x, y] = moving.pointer;
-    Some(el().key("ghost").absolute(x + 8.0, y - 16.0).max_w(420.0).px(8.0).py(4.0).radius(CODE_RADIUS).fill(pal.code_bg).opacity(0.8).inert().child(words))
+    Some(
+        el().key("ghost")
+            .absolute(x + 8.0, y - 16.0)
+            .max_w(420.0)
+            .px(8.0)
+            .py(4.0)
+            .radius(CODE_RADIUS)
+            .fill(pal.code_bg)
+            .opacity(0.8)
+            .inert()
+            .child(words),
+    )
 }

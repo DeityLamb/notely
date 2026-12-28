@@ -10,7 +10,8 @@ extern "C" {
 }
 
 pub fn report(s: &Doc) {
-    let blocks: Vec<String> = s.ed.blocks().iter().map(|b| format!("{:?}|{}|{}", b.kind, b.indent, b.text.as_str())).collect();
+    let blocks: Vec<String> =
+        s.ed.blocks().iter().map(|b| format!("{:?}|{}|{}", b.kind, b.indent, b.text.as_str())).collect();
     let sel = s.ed.selection();
     let mode = match (s.picked, s.math.is_some(), s.live) {
         (Some((a, b)), ..) => format!("blocks {a} {b}"),
@@ -20,7 +21,12 @@ pub fn report(s: &Doc) {
         _ => "none".to_owned(),
     };
     let ends = format!("{}:{} {}:{}", sel.anchor.block, sel.anchor.offset, sel.focus.block, sel.focus.offset);
-    let json = format!("{{\"blocks\":{},\"mode\":{:?},\"sel\":{ends:?},\"title\":{}}}", list(&blocks), mode, quote(&s.title.text));
+    let json = format!(
+        "{{\"blocks\":{},\"mode\":{:?},\"sel\":{ends:?},\"title\":{}}}",
+        list(&blocks),
+        mode,
+        quote(&s.title.text)
+    );
     #[cfg(target_arch = "wasm32")]
     report_js(&json);
     #[cfg(not(target_arch = "wasm32"))]

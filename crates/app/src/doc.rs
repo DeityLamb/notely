@@ -21,7 +21,7 @@
 use std::cell::Cell;
 use std::ops::Range;
 
-use notely_core::{markdown, mark, store, Block, Editor, Kind, Page, Pos, Selection};
+use notely_core::{Block, Editor, Kind, Page, Pos, Selection, mark, markdown, store};
 use rune::{ClipboardContent, Drag, Key, KeyEvent, LiveRegion, Mods, Phase, TextEdit, TextSelection, Tx};
 
 use crate::colors::ColorPicker;
@@ -709,7 +709,8 @@ impl Doc {
             Key::Enter if object && self.ed.blocks()[lo].kind == Kind::Math => self.open_math(lo, tx),
             Key::Enter if object && !cmd => self.edit(tx, |ed| ed.add_below(lo)),
             Key::Escape | Key::Enter if !cmd => {
-                let to = if self.has_text(hi) { hi } else { self.text_after(hi).or(self.text_before(hi)).unwrap_or(hi) };
+                let to =
+                    if self.has_text(hi) { hi } else { self.text_after(hi).or(self.text_before(hi)).unwrap_or(hi) };
                 if self.has_text(to) {
                     self.go(Pos::new(to, self.len(to)), false, tx);
                 }
@@ -870,7 +871,10 @@ impl Doc {
                         })
                         .map(|(i, _)| i)
                         .collect();
-                    let ends = touched.first().zip(touched.last()).map(|(&a, &b)| if d_up(start[1] + y, pointer[1]) { (b, a) } else { (a, b) });
+                    let ends = touched
+                        .first()
+                        .zip(touched.last())
+                        .map(|(&a, &b)| if d_up(start[1] + y, pointer[1]) { (b, a) } else { (a, b) });
                     match ends {
                         Some(ends) if s.picked != Some(ends) => s.pick(ends.0, ends.1, tx),
                         Some(_) => {}
@@ -899,7 +903,9 @@ impl Doc {
                 return s.pick(i, i, tx);
             }
             let end = if x < left + crate::view::MARGIN { 0 } else { s.len(i) };
-            tx.text_offset_at(format!("r{id}"), x, y, move |s: &mut Doc, at, tx| s.go(Pos::new(i, at.unwrap_or(end)), shift, tx));
+            tx.text_offset_at(format!("r{id}"), x, y, move |s: &mut Doc, at, tx| {
+                s.go(Pos::new(i, at.unwrap_or(end)), shift, tx)
+            });
         });
     }
 
@@ -914,7 +920,8 @@ impl Doc {
                 if self.moving.is_none() {
                     // A handle inside a selection of several blocks takes them all.
                     let sel = self.ed.selection();
-                    let (a, b) = self.picked.map_or((sel.start().block, sel.end().block), |(a, b)| (a.min(b), a.max(b)));
+                    let (a, b) =
+                        self.picked.map_or((sel.start().block, sel.end().block), |(a, b)| (a.min(b), a.max(b)));
                     let several = a != b || self.picked.is_some();
                     let all = several && (a..=b).contains(&i);
                     let blocks = if all { self.ed.with_nested(a..b + 1) } else { self.ed.subtree(i) };

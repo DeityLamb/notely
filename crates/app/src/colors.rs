@@ -3,12 +3,12 @@
 //! text, each list starting with the default, which takes the colour away.
 
 use notely_core::COLORS;
-use rune::{col, el, row, text, Align, El, HasPopup, Side, Tx};
+use rune::{Align, El, HasPopup, Side, Tx, col, el, row, text};
 
 use crate::doc::Doc;
 use crate::storage;
-use crate::theme::{label, Palette};
-use crate::ui::{button as press, popup, TOOL};
+use crate::theme::{Palette, label};
+use crate::ui::{TOOL, button as press, popup};
 
 const COLUMNS: usize = 5;
 const CELL: f32 = 32.0;
@@ -98,11 +98,17 @@ pub fn button(s: &Doc, pal: &Palette) -> El {
     let (color, bg) = s.ed.active_colors();
     let ink = pal.text[usize::from(color.unwrap_or(0))];
     let back = pal.back[usize::from(bg.unwrap_or(0))];
-    let letter = col().size(16.0, 18.0).radius(3.0).fill(back).items_center()
+    let letter = col()
+        .size(16.0, 18.0)
+        .radius(3.0)
+        .fill(back)
+        .items_center()
         .child(text("A").font(label(14.0).lh(15.0)).color(ink).a11y_hidden())
         .child(el().w(14.0).h(2.0).radius(1.0).fill(ink));
     press("color-button", "Color", pal, |s, _| s.colors.toggle())
-        .size(TOOL, TOOL).has_popup(HasPopup::Dialog).expanded(s.colors.open)
+        .size(TOOL, TOOL)
+        .has_popup(HasPopup::Dialog)
+        .expanded(s.colors.open)
         .child(letter)
 }
 

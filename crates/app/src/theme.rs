@@ -1,7 +1,7 @@
 //! Colours, fonts and text styles.
 
-use notely_core::highlight::{highlight, Token};
-use notely_core::{mark, Attrs, Block, Kind, COLORS};
+use notely_core::highlight::{Token, highlight};
+use notely_core::{Attrs, Block, COLORS, Kind, mark};
 use rune::tok::TextStyle;
 use rune::{Color, Span};
 

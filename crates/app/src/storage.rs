@@ -58,11 +58,7 @@ mod imp {
     fn key(name: &str) -> String {
         let key = if name == DOCUMENT { "notely:doc".to_owned() } else { format!("notely:{name}") };
         let path = web_sys::window().and_then(|w| w.location().pathname().ok()).unwrap_or_default();
-        if path.contains("/pr-preview/") {
-            format!("{key}:{path}")
-        } else {
-            key
-        }
+        if path.contains("/pr-preview/") { format!("{key}:{path}") } else { key }
     }
 
     pub fn load(name: &str) -> Option<String> {
