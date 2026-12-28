@@ -68,6 +68,24 @@ impl Block {
     }
 }
 
+/// Counts the items of numbered lists. It is shown every block in order: a
+/// list goes on past what is nested in it, and ends at anything else.
+#[derive(Default)]
+pub struct Numbering([u32; MAX_INDENT as usize + 1]);
+
+impl Numbering {
+    /// The number of the next block, or 0 if it has none.
+    pub fn number(&mut self, b: &Block) -> u32 {
+        let depth = usize::from(b.indent.min(MAX_INDENT));
+        let numbered = b.kind == Kind::Numbered;
+        self.0[depth + usize::from(numbered)..].fill(0);
+        if numbered {
+            self.0[depth] += 1;
+        }
+        self.0[depth]
+    }
+}
+
 /// Block index plus byte offset into its text.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub struct Pos {

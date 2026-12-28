@@ -2,68 +2,127 @@
 
 use std::ops::Range;
 
-use super::history::Edit;
 use super::Editor;
-use crate::doc::{Kind, Pos, Selection, MAX_INDENT};
+use super::history::Edit;
+use crate::doc::{Kind, MAX_INDENT, Pos, Selection};
+use crate::text::Attrs;
 
 impl Editor {
-    /// Tab / Shift+Tab.
+    /// Tab / Shift+Tab: nests the selected blocks one level deeper or less
+    /// deep, along with what is nested in them. In a code block, indents text.
     pub fn tab(&mut self, back: bool) {
         let (a, b) = (self.sel.start().block, self.sel.end().block);
         if a == b && self.blocks[a].kind == Kind::Code {
-            if !back {
-                self.insert_text("  ");
-            }
-            return;
+            return self.indent_code(a, back);
         }
         self.begin(Edit::Other);
         if back {
-            for i in a..=b {
-                if self.blocks[i].indent > 0 {
-                    self.touch(i).indent -= 1;
-                }
-            }
+            self.outdent(a..b + 1);
         } else {
-            let limit = self.indent_limit(a);
-            if self.blocks[a].indent < limit {
-                for i in a..=b {
-                    if self.blocks[i].indent < MAX_INDENT {
-                        self.touch(i).indent += 1;
-                    }
+            let range = self.with_nested(a..b + 1);
+            let deepest = self.blocks[range.clone()].iter().map(|b| b.indent).max();
+            // Past the limit, blocks of different levels would end up on one.
+            if self.blocks[a].indent < self.indent_limit(a) && deepest < Some(MAX_INDENT) {
+                for i in range {
+                    self.touch(i).indent += 1;
                 }
             }
         }
         self.end();
     }
 
-    /// Moves the selected blocks one position up or down.
-    pub fn move_blocks(&mut self, up: bool) {
-        let (a, b) = (self.sel.start().block, self.sel.end().block);
-        if (up && a == 0) || (!up && b + 1 >= self.blocks.len()) {
+    /// Takes a run of blocks one level out, except those already at the
+    /// edge, along with what is nested in the ones that move.
+    pub(super) fn outdent(&mut self, range: Range<usize>) {
+        let Some(depth) = self.blocks[range.clone()].iter().map(|b| b.indent).filter(|&d| d > 0).min() else {
             return;
+        };
+        for i in range.start..self.nested_end(range.end, depth) {
+            if self.blocks[i].indent > 0 {
+                self.touch(i).indent -= 1;
+            }
         }
+    }
+
+    /// Tab in a code block: two spaces at the caret, or before every selected
+    /// line. Shift+Tab takes them away again.
+    fn indent_code(&mut self, i: usize, back: bool) {
+        const STEP: &str = "  ";
+        if self.sel.is_collapsed() && !back {
+            return self.insert_text(STEP);
+        }
+        let (from, to) = (self.sel.start().offset, self.sel.end().offset);
+        let text = self.blocks[i].text.as_str();
+        let first = text[..from].rfind('\n').map_or(0, |n| n + 1);
+        // A line the selection only reaches the start of is not in it.
+        let more = text[first..to].match_indices('\n').map(|(n, _)| first + n + 1).filter(|&n| n < to);
+        let lines: Vec<usize> = std::iter::once(first).chain(more).collect();
         self.begin(Edit::Other);
-        if up {
-            let blk = self.blocks[a - 1].clone();
-            self.splice(a - 1..a, Vec::new());
-            self.splice(b..b, vec![blk]);
-            self.sel.anchor.block -= 1;
-            self.sel.focus.block -= 1;
-        } else {
-            let blk = self.blocks[b + 1].clone();
-            self.splice(b + 1..b + 2, Vec::new());
-            self.splice(a..a, vec![blk]);
-            self.sel.anchor.block += 1;
-            self.sel.focus.block += 1;
+        // From the last line up, so that the places of the others stay right.
+        for &line in lines.iter().rev() {
+            let text = self.blocks[i].text.as_str();
+            let spaces = text[line..].bytes().take(STEP.len()).take_while(|&b| b == b' ').count();
+            // Where that puts an end of the selection that is at `at`.
+            let moved = |at: usize| {
+                if at <= line {
+                    at
+                } else if back {
+                    at.saturating_sub(spaces).max(line)
+                } else {
+                    at + STEP.len()
+                }
+            };
+            let Selection { anchor, focus } = self.sel;
+            self.sel = Selection { anchor: Pos::new(i, moved(anchor.offset)), focus: Pos::new(i, moved(focus.offset)) };
+            if !back {
+                self.touch(i).text.insert(line, STEP, &Attrs::default());
+            } else if spaces > 0 {
+                self.touch(i).text.delete(line..line + spaces);
+            }
         }
         self.end();
+    }
+
+    /// Moves the selected blocks, and what is nested in them, past the block
+    /// above or below them and what is nested in that.
+    pub fn move_blocks(&mut self, up: bool) {
+        let range = self.with_nested(self.sel.start().block..self.sel.end().block + 1);
+        let depth = self.depth(range.clone());
+        let to = if up {
+            let Some(mut to) = range.start.checked_sub(1) else { return };
+            while to > 0 && self.blocks[to].indent > depth {
+                to -= 1;
+            }
+            to
+        } else {
+            match self.blocks.get(range.end) {
+                None => return,
+                Some(next) if next.indent < depth => range.end + 1,
+                Some(_) => self.subtree(range.end).end,
+            }
+        };
+        self.move_range(range, to);
     }
 
     /// A block together with the more deeply indented blocks that follow it.
     pub fn subtree(&self, i: usize) -> Range<usize> {
-        let depth = self.blocks[i].indent;
-        let nested = self.blocks[i + 1..].iter().take_while(|b| b.indent > depth).count();
-        i..i + 1 + nested
+        self.with_nested(i..i + 1)
+    }
+
+    /// A run of blocks together with the blocks after it that are nested in
+    /// any of them.
+    pub fn with_nested(&self, range: Range<usize>) -> Range<usize> {
+        range.start..self.nested_end(range.end, self.depth(range))
+    }
+
+    /// The indent of the least nested block of a run.
+    fn depth(&self, range: Range<usize>) -> u8 {
+        self.blocks[range].iter().map(|b| b.indent).min().unwrap_or(0)
+    }
+
+    /// Where the blocks from `i` on that are nested deeper than `depth` end.
+    fn nested_end(&self, i: usize, depth: u8) -> usize {
+        i + self.blocks[i..].iter().take_while(|b| b.indent > depth).count()
     }
 
     /// Moves a run of blocks to start where block `to` is now; `to` may be
@@ -80,10 +139,12 @@ impl Editor {
         let dest = if to > range.start { to - count } else { to };
         let limit = self.indent_limit(dest);
         let excess = moved[0].indent.saturating_sub(limit);
-        for b in &mut moved {
-            self.clock += 1;
-            b.rev = self.clock;
-            b.indent = b.indent.saturating_sub(excess);
+        if excess > 0 {
+            for b in &mut moved {
+                self.clock += 1;
+                b.rev = self.clock;
+                b.indent = b.indent.saturating_sub(excess);
+            }
         }
         self.splice(dest..dest, moved);
         let follow = |p: Pos| {

@@ -138,9 +138,25 @@ fn welcome() -> (Page, Vec<Block>) {
     (page, blocks)
 }
 
+/// Keeps a document this version cannot read under another name: the first
+/// change to the one shown instead is saved over it.
+fn keep_unreadable(saved: &str) {
+    let kept = match storage::save(storage::UNREADABLE, saved) {
+        Ok(()) => format!("it is kept as {}", storage::UNREADABLE),
+        Err(err) => format!("nor keep a copy: {err}"),
+    };
+    crate::log(&format!("notely: could not read the document; {kept}"));
+}
+
 impl Doc {
     pub fn load() -> Doc {
-        let (page, blocks) = storage::load(storage::DOCUMENT).and_then(|s| store::load(&s)).unwrap_or_else(welcome);
+        let saved = storage::load(storage::DOCUMENT);
+        let (page, blocks) = saved.as_deref().and_then(store::load).unwrap_or_else(|| {
+            if let Some(saved) = saved.as_deref().filter(|s| !s.is_empty()) {
+                keep_unreadable(saved);
+            }
+            welcome()
+        });
         Doc::new(page, blocks)
     }
 
@@ -357,11 +373,7 @@ impl Doc {
         match put {
             Some("") => self.ed.delete_selection(),
             Some(text) if !text.contains('\n') => {
-                // One by one: each can complete a Markdown shortcut, and move
-                // the caret by it.
-                for c in text.chars() {
-                    self.ed.insert_text(c.encode_utf8(&mut [0; 4]));
-                }
+                self.ed.type_text(text);
                 if text == "/" {
                     self.open_menu();
                 }
@@ -622,7 +634,7 @@ impl Doc {
             return true;
         }
         match &ev.key {
-            Key::Text(t) if !ev.mods.cmd => self.edit(tx, |ed| t.chars().for_each(|c| ed.insert_text(c.encode_utf8(&mut [0; 4])))),
+            Key::Text(t) if !ev.mods.cmd => self.edit(tx, |ed| ed.type_text(t)),
             Key::Backspace | Key::Delete => self.delete_selected(tx),
             Key::Enter => self.edit(tx, Editor::insert_paragraph),
             Key::Command('c') => tx.copy(self.markdown()),
@@ -646,7 +658,7 @@ impl Doc {
         let Pos { block: i, offset } = sel.focus;
         let (next, prev) = (self.text_after(i), self.text_before(i));
         let forward = sel.focus >= sel.anchor;
-        let text = self.ed.blocks()[i].text.as_str();
+        let text = &self.ed.blocks()[i].text;
         let n = self.ed.blocks().len();
         Some(match key {
             Key::Home if mods.cmd => Pos::new((0..=i).find(|&j| self.has_text(j))?, 0),
@@ -656,12 +668,12 @@ impl Doc {
             }
             Key::Home => Pos::new(i, 0),
             Key::End => Pos::new(i, text.len()),
-            Key::Right => match text[offset..].chars().next() {
-                Some(c) => Pos::new(i, offset + c.len_utf8()),
+            Key::Right => match text.next_offset(offset) {
+                Some(offset) => Pos::new(i, offset),
                 None => Pos::new(next?, 0),
             },
-            Key::Left => match text[..offset].chars().next_back() {
-                Some(c) => Pos::new(i, offset - c.len_utf8()),
+            Key::Left => match text.prev_offset(offset) {
+                Some(offset) => Pos::new(i, offset),
                 None => prev.map(|j| Pos::new(j, self.len(j)))?,
             },
             Key::Down if forward && offset < text.len() => Pos::new(i, text.len()),
@@ -905,7 +917,7 @@ impl Doc {
                     let (a, b) = self.picked.map_or((sel.start().block, sel.end().block), |(a, b)| (a.min(b), a.max(b)));
                     let several = a != b || self.picked.is_some();
                     let all = several && (a..=b).contains(&i);
-                    let blocks = if all { a..self.ed.subtree(b).end } else { self.ed.subtree(i) };
+                    let blocks = if all { self.ed.with_nested(a..b + 1) } else { self.ed.subtree(i) };
                     self.moving = Some(Moving { blocks, to: i, pointer });
                 }
                 self.scroll_at_edge(pointer[1], tx);

@@ -1,6 +1,8 @@
 [package]
 name = "notely-core"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
+# What a reader sees as one character: an emoji can be many `char`s.
+unicode-segmentation = "1.14"

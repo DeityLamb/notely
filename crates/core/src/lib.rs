@@ -8,9 +8,9 @@ pub mod markdown;
 pub mod store;
 pub mod text;
 
-pub use doc::{Block, Kind, Page, Pos, Selection, MAX_INDENT};
+pub use doc::{Block, Kind, MAX_INDENT, Numbering, Page, Pos, Selection};
 pub use editor::Editor;
-pub use text::{mark, Attrs, RichText, COLORS};
+pub use text::{Attrs, COLORS, RichText, mark};
 
 /// Markdown of the document a new user starts with.
 pub const WELCOME: &str = include_str!("../welcome.md");

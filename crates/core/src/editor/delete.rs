@@ -1,7 +1,7 @@
 //! Deleting text, and joining the blocks a deletion brings together.
 
-use super::history::Edit;
 use super::Editor;
+use super::history::Edit;
 use crate::doc::{Kind, Pos, Selection};
 use crate::text::{Attrs, RichText};
 
@@ -28,10 +28,8 @@ impl Editor {
             return self.delete_selection();
         }
         let Pos { block: i, offset } = self.sel.focus;
-        if offset > 0 {
-            let text = self.blocks[i].text.as_str();
-            let n = text[..offset].chars().next_back().map_or(0, char::len_utf8);
-            return self.delete_span(Pos::new(i, offset - n), self.sel.focus);
+        if let Some(start) = self.blocks[i].text.prev_offset(offset) {
+            return self.delete_span(Pos::new(i, start), self.sel.focus);
         }
         // At the start of a block: unwrap its type, then outdent, then join
         // it to the block above.
@@ -42,10 +40,13 @@ impl Editor {
             b.kind = Kind::Paragraph;
             (b.checked, b.lang, b.nowrap) = (false, 0, false);
         } else if indent > 0 {
-            self.touch(i).indent -= 1;
+            self.outdent(i..i + 1);
         } else if i > 0 {
             let prev = &self.blocks[i - 1];
-            if prev.kind == Kind::Divider || prev.text.is_empty() {
+            if prev.kind == Kind::Math && !prev.text.is_empty() && !self.blocks[i].text.is_empty() {
+                // Text is no part of the formula above it: only go there.
+                self.sel = Selection::caret(Pos::new(i - 1, prev.text.len()));
+            } else if prev.kind == Kind::Divider || prev.text.is_empty() {
                 self.splice(i - 1..i, Vec::new());
                 self.sel = Selection::caret(Pos::new(i - 1, 0));
             } else {
@@ -64,20 +65,22 @@ impl Editor {
             return self.delete_selection();
         }
         let Pos { block: i, offset } = self.sel.focus;
-        let (kind, len) = (self.blocks[i].kind, self.blocks[i].text.len());
-        if offset < len {
-            let text = self.blocks[i].text.as_str();
-            let n = text[offset..].chars().next().map_or(0, char::len_utf8);
-            return self.delete_span(self.sel.focus, Pos::new(i, offset + n));
+        if let Some(end) = self.blocks[i].text.next_offset(offset) {
+            return self.delete_span(self.sel.focus, Pos::new(i, end));
         }
+        let (kind, len) = (self.blocks[i].kind, self.blocks[i].text.len());
         self.begin(Edit::Other);
         if kind == Kind::Divider {
             self.splice(i..i + 1, Vec::new());
         } else if i + 1 < self.blocks.len() {
-            if self.blocks[i + 1].kind == Kind::Divider {
+            let next = &self.blocks[i + 1];
+            if next.kind == Kind::Divider {
                 self.splice(i + 1..i + 2, Vec::new());
             } else if len == 0 {
                 self.splice(i..i + 1, Vec::new());
+            } else if (kind == Kind::Math || next.kind == Kind::Math) && !next.text.is_empty() {
+                // A formula is not joined with text: only go on to it.
+                self.sel = Selection::caret(Pos::new(i + 1, 0));
             } else {
                 let next = self.blocks[i + 1].text.clone();
                 self.join(i, next);

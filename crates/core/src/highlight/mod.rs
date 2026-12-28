@@ -11,7 +11,7 @@ mod scan;
 #[cfg(test)]
 mod tests;
 
-use langs::{guess, Lang, C_LIKE, PYTHON, RUST, SCRIPT, SHELL, SQL};
+use langs::{C_LIKE, Lang, PYTHON, RUST, SCRIPT, SHELL, SQL, guess};
 pub use scan::highlight;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

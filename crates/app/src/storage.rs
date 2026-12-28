@@ -1,8 +1,10 @@
 //! Where the document and the app's settings are kept: files in the user
 //! data directory natively, `localStorage` in the browser. Each has a name:
-//! [`DOCUMENT`] is the document.
+//! [`DOCUMENT`] is the document, [`UNREADABLE`] a copy of one that could not
+//! be read.
 
 pub const DOCUMENT: &str = "document.notely";
+pub const UNREADABLE: &str = "unreadable.notely";
 
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
@@ -22,7 +24,8 @@ mod imp {
     }
 
     pub fn load(name: &str) -> Option<String> {
-        std::fs::read_to_string(file(name)?).ok()
+        // One damaged character is no reason to lose the rest.
+        Some(String::from_utf8_lossy(&std::fs::read(file(name)?).ok()?).into_owned())
     }
 
     pub fn save(name: &str, data: &str) -> Result<(), String> {

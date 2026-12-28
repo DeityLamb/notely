@@ -2,9 +2,9 @@
 
 use std::ops::Range;
 
-use super::history::Edit;
 use super::Editor;
-use crate::doc::{Kind, Pos, Selection};
+use super::history::Edit;
+use crate::doc::{Block, Kind, Pos, Selection};
 use crate::text::{Attrs, RichText};
 
 impl Editor {
@@ -28,15 +28,24 @@ impl Editor {
             _ => Edit::Other,
         };
         self.begin(kind);
-        let pos = self.delete_range(self.sel.start(), self.sel.end());
+        let (start, end) = (self.sel.start(), self.sel.end());
+        let attrs = self.attrs_between(start, end);
+        let pos = self.delete_range(start, end);
         let pos = self.text_target(pos);
-        let attrs = self.attrs_here(pos);
         self.pending = None;
         self.touch(pos.block).text.insert(pos.offset, s, &attrs);
         self.sel = Selection::caret(Pos::new(pos.block, pos.offset + s.len()));
         self.end();
         if let Some(c) = single {
             self.auto_format(c);
+        }
+    }
+
+    /// Types `s` as if by key presses, each of which can complete a Markdown
+    /// shortcut.
+    pub fn type_text(&mut self, s: &str) {
+        for c in s.chars() {
+            self.insert_text(c.encode_utf8(&mut [0; 4]));
         }
     }
 
@@ -50,14 +59,15 @@ impl Editor {
         if block >= self.blocks.len() || self.blocks[block].kind == Kind::Divider {
             return;
         }
+        let start = self.clamp_pos(Pos::new(block, range.start));
+        let end = self.clamp_pos(Pos::new(block, range.end)).max(start);
         self.begin(Edit::Typing);
-        let pos = Pos::new(block, range.start);
-        let attrs = self.attrs_here(pos);
+        let attrs = self.attrs_between(start, end);
         self.pending = None;
         let text = &mut self.touch(block).text;
-        text.delete(range);
-        text.insert(pos.offset, s, &attrs);
-        self.sel = Selection::caret(Pos::new(block, pos.offset + s.len()));
+        text.delete(start.offset..end.offset);
+        text.insert(start.offset, s, &attrs);
+        self.sel = Selection::caret(Pos::new(block, start.offset + s.len()));
         self.end();
     }
 
@@ -75,9 +85,7 @@ impl Editor {
         let fence = at_end && text.starts_with("```");
         if kind == Kind::Divider || kind == Kind::Math {
             // A formula is one block however long: Enter goes on below it.
-            let nb = self.new_block(Kind::Paragraph);
-            self.splice(i + 1..i + 1, vec![nb]);
-            self.sel = Selection::caret(Pos::new(i + 1, 0));
+            self.open_below(i);
         } else if at_end && text == "$$" {
             let b = self.touch(i);
             b.kind = Kind::Math;
@@ -95,12 +103,11 @@ impl Editor {
             self.sel = Selection::caret(Pos::new(i, 0));
         } else if len == 0 && (kind.is_list() || kind == Kind::Quote) {
             // Enter on an empty item steps out of the list.
-            let b = self.touch(i);
-            if b.indent > 0 {
-                b.indent -= 1;
+            if indent > 0 {
+                self.outdent(i..i + 1);
             } else {
-                b.kind = Kind::Paragraph;
-                b.checked = false;
+                let b = self.touch(i);
+                (b.kind, b.checked) = (Kind::Paragraph, false);
             }
         } else {
             let mut nb = self.new_block(if kind.is_list() { kind } else { Kind::Paragraph });
@@ -123,11 +130,16 @@ impl Editor {
         if self.blocks[i].kind == Kind::Todo {
             self.touch(i).checked ^= true;
         } else {
-            let nb = self.new_block(Kind::Paragraph);
-            self.splice(i + 1..i + 1, vec![nb]);
-            self.sel = Selection::caret(Pos::new(i + 1, 0));
+            self.open_below(i);
         }
         self.end();
+    }
+
+    /// Puts the caret in a new paragraph right below block `i`, as deep.
+    fn open_below(&mut self, i: usize) {
+        let nb = Block { indent: self.blocks[i].indent, ..self.new_block(Kind::Paragraph) };
+        self.splice(i + 1..i + 1, vec![nb]);
+        self.sel = Selection::caret(Pos::new(i + 1, 0));
     }
 
     /// Dividers hold no text: typing on one goes to a new paragraph below.

@@ -97,6 +97,12 @@ cases.across = [BASIC, async (p, ok) => {
   await p.click('alpha bravo', 60); await p.key('Shift+End', 'Shift+ArrowRight', 'Shift+ArrowRight', 'Control+b'); s = await p.state(); ok('bold keeps the selection', s.mode === 'across', s); ok('and applies to both', /charlie\t\d+:0 \d+:1\n200\tS/.test(await p.saved()), await p.saved());
   await p.key('Backspace'); s = await p.state(); ok('Backspace deletes it', /^Paragraph\|0\|alpha.*ection$/.test(s.blocks[1]), s.blocks);
 }];
+const FAMILY = '👨‍👩‍👧', BYTES = Buffer.byteLength(FAMILY);
+cases.emoji = [doc('T' + PLAIN, `p00\tab\t`, `p00\t${FAMILY}${FAMILY}c\t`), async (p, ok) => {
+  await p.key('End', 'Shift+ArrowRight', 'Shift+ArrowRight'); let s = await p.state(); ok('Shift+Right across blocks takes an emoji whole', s.sel === `0:2 1:${BYTES}`, s.sel);
+  await p.key('Shift+ArrowRight'); s = await p.state(); ok('and the next', s.sel === `0:2 1:${2 * BYTES}`, s.sel); await p.key('Shift+ArrowLeft'); s = await p.state(); ok('Shift+Left gives one back', s.sel === `0:2 1:${BYTES}`, s.sel);
+  await p.key('Backspace'); s = await p.state(); ok('and what is left is whole', s.blocks.join() === `Paragraph|0|ab${FAMILY}c`, s.blocks);
+}];
 cases.mouse = [BASIC, async (p, ok) => {
   const [x0, y0] = await p.at('alpha bravo', 0);
   await p.click('alpha bravo', 50); let s = await p.state(); ok('a click puts the caret there', /^1:[5-8] /.test(s.sel) && s.mode === 'text', s);
@@ -152,6 +158,17 @@ cases.math = [doc('T' + PLAIN, 'p00\tstart\t', 'm00\te=mc^2\t', 'd00\t\t', 'p00\
   await p.type('\\frac{'); ok('invalid TeX says why', (await p.tree()).filter(l => /StaticText/.test(l)).length > 0 && await p.has('image', 'Equation: e=mc^2+1'), 0); await p.shot('invalid'); await p.key('Escape'); s = await p.state(); ok('Escape selects the block', s.mode === 'blocks 1 1', s);
   await p.click('equation', 60); await sleep(200); ok('a click opens it', await p.focus() === 'TeX', await p.focus()); await p.key('Enter'); await p.type('after'); s = await p.state(); ok('Enter goes on below', s.blocks[2] === 'Paragraph|0|after', s.blocks);
   await p.key('Enter'); await p.type('$$ '); s = await p.state(); ok('$$ and a space start one', s.blocks[3].startsWith('Math') && s.mode === 'math', s);
+}];
+cases.structure = [doc('T' + PLAIN, 'b00\tone\t', 'b10\tinner\t', 'b00\ttwo\t', 'm00\tx^2\t', 'p00\tafter\t', 'c00\tfoo\\nbar\t'), async (p, ok) => {
+  await p.key('Control+Shift+ArrowDown'); let s = await p.state(); ok('a block moves with what is nested in it', s.blocks.slice(0, 3).join() === 'Bullet|0|two,Bullet|0|one,Bullet|1|inner' && s.sel.startsWith('1:'), s);
+  await p.key('Tab'); s = await p.state(); ok('and is nested with it', s.blocks.slice(1, 3).join() === 'Bullet|1|one,Bullet|2|inner', s.blocks); await p.key('Shift+Tab'); s = await p.state(); ok('and back', s.blocks.slice(1, 3).join() === 'Bullet|0|one,Bullet|1|inner', s.blocks);
+  await p.click('after', 5); await p.key('Home', 'Backspace'); await sleep(200); s = await p.state(); ok('Backspace after a formula goes to it, and leaves both as they are', s.blocks[3] === 'Math|0|x^2' && s.blocks[4] === 'Paragraph|0|after' && s.mode === 'math', s); await p.key('Escape');
+  await p.click('foo', 5, 10); await p.key('Control+a', 'Tab'); s = await p.state(); ok('Tab indents the selected lines of code', s.blocks[5] === 'Code|0|  foo\n  bar', s.blocks); await p.key('Shift+Tab'); s = await p.state(); ok('Shift+Tab takes that back', s.blocks[5] === 'Code|0|foo\nbar', s.blocks);
+}];
+const NEWER = 'notely 9\nsaved by a later version';
+cases.unreadable = [NEWER, async (p, ok) => {
+  ok('the log says so', p.errors.length === 1 && p.errors[0].includes('could not read'), p.errors); p.errors.length = 0;
+  await p.type('x'); ok('the document is saved', (await p.saved()).startsWith('notely 2'), await p.saved()); const kept = await p.page.evaluate(() => localStorage.getItem('notely:unreadable.notely')); ok('and the one that could not be read is kept', kept === NEWER, kept);
 }];
 cases.page = [doc('Title' + PLAIN, 'p00\tstart\t'), async (p, ok) => {
   await p.click('Add cover'); await sleep(1200); await p.click('Add icon'); let saved = await p.saved(); ok('adds a cover and an icon', /^notely 2\nTitle\t[^\t]+\t[a-z]+\n/.test(saved), saved);

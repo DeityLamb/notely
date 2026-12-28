@@ -63,8 +63,7 @@ impl Group {
 
     /// Whether the document is other than it was before the group.
     fn changed(&self, blocks: &[Block]) -> bool {
-        let (removed, inserted) =
-            self.splices.iter().fold((0, 0), |(r, i), s| (r + s.removed.len(), i + s.inserted));
+        let (removed, inserted) = self.splices.iter().fold((0, 0), |(r, i), s| (r + s.removed.len(), i + s.inserted));
         let now = &blocks[self.head..blocks.len() - self.tail];
         if removed != inserted || now.len() > MAX_COMPARED {
             return true;

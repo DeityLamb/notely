@@ -2,10 +2,10 @@
 
 use std::rc::Rc;
 
-use super::history::Edit;
 use super::Editor;
+use super::history::Edit;
 use crate::doc::{Kind, Pos, Selection};
-use crate::text::{Attrs, RichText, COLORS};
+use crate::text::{Attrs, COLORS, RichText};
 
 impl Editor {
     pub fn toggle_mark(&mut self, m: u8) {
@@ -102,11 +102,7 @@ impl Editor {
         self.begin(Edit::Other);
         let end = self.sel.focus;
         let start = self.clamp_pos(start);
-        let pos = if start.block == end.block && start <= end {
-            self.delete_range(start, end)
-        } else {
-            end
-        };
+        let pos = if start.block == end.block && start <= end { self.delete_range(start, end) } else { end };
         self.sel = Selection::caret(pos);
         if kind == Kind::Divider {
             self.divider_at(pos.block);

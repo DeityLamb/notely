@@ -16,7 +16,8 @@ fn coloured(src: &str) -> Vec<(&str, Token)> {
 
 #[test]
 fn rust() {
-    let got = coloured("fn main() {\n    let x: Vec<&'a str> = vec![1, 0xff]; // done\n    println!(\"hi {}\", 'c');\n}");
+    let got =
+        coloured("fn main() {\n    let x: Vec<&'a str> = vec![1, 0xff]; // done\n    println!(\"hi {}\", 'c');\n}");
     let want = [
         ("fn", Token::Keyword),
         ("main", Token::Function),
@@ -86,7 +87,8 @@ fn a_set_language_overrides_the_guess() {
 
 #[test]
 fn unfinished_and_odd_text_is_covered() {
-    for src in ["", "\"open", "'", "/* open", "x = \"a\\", "'\\", "мир = 'жир' # да", "日本\"語", "a\\\n\"\"\"", "`"] {
+    for src in ["", "\"open", "'", "/* open", "x = \"a\\", "'\\", "мир = 'жир' # да", "日本\"語", "a\\\n\"\"\"", "`"]
+    {
         coloured(src);
     }
 }

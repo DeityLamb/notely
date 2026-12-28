@@ -1,9 +1,10 @@
 //! Copy and paste, as Markdown.
 
-use super::history::Edit;
 use super::Editor;
-use crate::doc::{Kind, Pos, Selection};
+use super::history::Edit;
+use crate::doc::{Block, Kind, Pos, Selection};
 use crate::markdown;
+use crate::text::Attrs;
 
 impl Editor {
     pub fn selection_markdown(&self) -> String {
@@ -20,17 +21,29 @@ impl Editor {
         let last = part.len() - 1;
         part[last].text = part[last].text.slice(0..b.offset);
         part[0].text = part[0].text.slice(a.offset..part[0].text.len());
+        if b.offset == 0 && part[last].kind != Kind::Divider {
+            // Only the end of the line before it is selected.
+            part.pop();
+        }
         markdown::serialize(&part)
     }
 
     /// Inserts Markdown at the selection: inline when it is a single line of
     /// text, as blocks otherwise.
     pub fn paste(&mut self, src: &str) {
-        let (a, b) = (self.sel.start(), self.sel.end());
-        if a.block == b.block && matches!(self.blocks[a.block].kind, Kind::Code | Kind::Math) {
-            return self.insert_text(src);
+        let src = src.replace("\r\n", "\n").replace('\r', "\n");
+        if src.is_empty() {
+            return;
         }
-        let mut blocks = markdown::parse(src);
+        let (a, b) = (self.sel.start(), self.sel.end());
+        if matches!(self.blocks[a.block].kind, Kind::Code | Kind::Math) {
+            return self.insert_text(&src);
+        }
+        let mut blocks = markdown::parse(&src);
+        if !src.contains('\n') && blocks.iter().all(|b| b.kind == Kind::Paragraph) {
+            // Part of a line, whose spaces keep words apart where it goes.
+            blocks = vec![Block::new(Kind::Paragraph, markdown::parse_inline(&src))];
+        }
         if blocks.is_empty() {
             return;
         }
@@ -39,7 +52,12 @@ impl Editor {
         if blocks.len() == 1 && blocks[0].kind == Kind::Paragraph {
             let pos = self.text_target(pos);
             let text = &blocks[0].text;
-            self.touch(pos.block).text.insert_rich(pos.offset, text);
+            let target = self.touch(pos.block);
+            if target.kind.is_rich() {
+                target.text.insert_rich(pos.offset, text);
+            } else {
+                target.text.insert(pos.offset, text.as_str(), &Attrs::default());
+            }
             self.sel = Selection::caret(Pos::new(pos.block, pos.offset + text.len()));
             self.end();
             return;

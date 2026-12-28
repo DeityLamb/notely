@@ -10,13 +10,13 @@
 //! Runs are space separated `len:marks[.color.background][:link index]`,
 //! the colours as indices into `text::COLORS` and written only when either
 //! is set; an empty runs field means unformatted text. Text and links escape
-//! `\`, tab and newlines.
+//! `\`, tab and line breaks.
 
 use std::rc::Rc;
 
-use crate::doc::{Block, Kind, Page, MAX_INDENT};
+use crate::doc::{Block, Kind, MAX_INDENT, Page};
 use crate::highlight;
-use crate::text::{Attrs, RichText, Run, COLORS};
+use crate::text::{Attrs, COLORS, RichText, Run, mark};
 
 const HEADER: &str = "notely 2";
 /// Documents saved before pages had a title, icon and cover: no page line.
@@ -82,18 +82,26 @@ pub fn save(page: &Page, blocks: &[Block]) -> String {
     out
 }
 
+/// Reads a saved document; `None` if `src` is not one, or is of a version
+/// this one does not know. Damage costs no more than the line it is in: a
+/// line that cannot be read becomes a paragraph of what text it has.
 pub fn load(src: &str) -> Option<(Page, Vec<Block>)> {
-    let mut lines = src.split('\n');
+    let mut lines = src.lines();
     let page = match lines.next()? {
         HEADER => {
-            let mut fields = lines.next()?.split('\t').map(unescape);
+            let mut fields = lines.next().unwrap_or_default().split('\t').map(unescape);
             let mut next = || fields.next().unwrap_or_default();
             Page { title: next(), icon: next(), cover: next() }
         }
         HEADER_V1 => Page::default(),
         _ => return None,
     };
-    Some((page, lines.map(load_block).collect::<Option<_>>()?))
+    let salvaged = |line: &str| {
+        let text = line.split('\t').nth(1).unwrap_or(line);
+        Block::new(Kind::Paragraph, RichText::plain(&unescape(text)))
+    };
+    let blocks = lines.filter(|line| !line.is_empty());
+    Some((page, blocks.map(|line| load_block(line).unwrap_or_else(|| salvaged(line))).collect()))
 }
 
 fn load_block(line: &str) -> Option<Block> {
@@ -117,7 +125,7 @@ fn load_block(line: &str) -> Option<Block> {
                 let mut parts = run.split(':');
                 let len = parts.next()?.parse().ok()?;
                 let mut style = parts.next()?.split('.');
-                let marks = style.next()?.parse().ok()?;
+                let marks = style.next()?.parse::<u8>().ok()? & mark::MASK;
                 // A colour this version does not know is left out.
                 let known = |c: &u8| usize::from(*c) < COLORS.len();
                 let mut color = || style.next().and_then(|c| c.parse().ok()).filter(known);
@@ -130,8 +138,7 @@ fn load_block(line: &str) -> Option<Block> {
             })
             .collect();
         // Formatting that does not fit the text is dropped, the text kept.
-        runs.and_then(|runs| RichText::from_parts(text.clone(), runs))
-            .unwrap_or_else(|| RichText::plain(&text))
+        runs.and_then(|runs| RichText::from_parts(text.clone(), runs)).unwrap_or_else(|| RichText::plain(&text))
     };
     let mut block = Block::new(kind, if kind == Kind::Divider { RichText::new() } else { rich });
     block.indent = indent;
@@ -149,7 +156,7 @@ fn escape(s: &str, out: &mut String) {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
-            '\r' => {}
+            '\r' => out.push_str("\\r"),
             _ => out.push(c),
         }
     }
@@ -166,6 +173,7 @@ fn unescape(s: &str) -> String {
         match chars.next() {
             Some('n') => out.push('\n'),
             Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
             Some(other) => out.push(other),
             None => {}
         }

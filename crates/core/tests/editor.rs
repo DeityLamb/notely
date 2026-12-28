@@ -1,4 +1,4 @@
-use notely_core::{mark, markdown, store, Editor, Kind, Page, Pos, Selection, COLORS};
+use notely_core::{Block, COLORS, Editor, Kind, Page, Pos, RichText, Selection, mark, markdown, store};
 
 fn typed(e: &mut Editor, s: &str) {
     for c in s.chars() {
@@ -30,10 +30,7 @@ fn select(e: &mut Editor, a: (usize, usize), b: (usize, usize)) {
 #[test]
 fn block_shortcuts() {
     let e = editor("# Title\n## Sub\n- item\nnext\n\n1. one\n\n[] todo\n\n> quote");
-    assert_eq!(
-        kinds(&e),
-        [Kind::H1, Kind::H2, Kind::Bullet, Kind::Bullet, Kind::Numbered, Kind::Todo, Kind::Quote]
-    );
+    assert_eq!(kinds(&e), [Kind::H1, Kind::H2, Kind::Bullet, Kind::Bullet, Kind::Numbered, Kind::Todo, Kind::Quote]);
     assert_eq!(texts(&e), ["Title", "Sub", "item", "next", "one", "todo", "quote"]);
 }
 
@@ -394,7 +391,10 @@ fn math_markdown_and_store() {
     let kinds: Vec<Kind> = blocks.iter().map(|b| b.kind).collect();
     assert_eq!(kinds, [Kind::Math, Kind::Math, Kind::Math, Kind::Paragraph]);
     let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
-    assert_eq!(texts, ["e^{i\\pi} + 1 = 0", "\\frac{1}{2}", "\\begin{matrix}\na & b \\\\\nc & d\n\\end{matrix}", "$$ money"]);
+    assert_eq!(
+        texts,
+        ["e^{i\\pi} + 1 = 0", "\\frac{1}{2}", "\\begin{matrix}\na & b \\\\\nc & d\n\\end{matrix}", "$$ money"]
+    );
     let out = markdown::serialize(&blocks);
     assert!(out.starts_with("$$\ne^{i\\pi} + 1 = 0\n$$\n\n$$\n\\frac{1}{2}\n$$\n\n"), "{out}");
     assert!(out.ends_with("\n\n\\$$ money"), "{out}");
@@ -541,6 +541,7 @@ fn store_round_trip() {
         assert_eq!(a.text, b.text);
     }
     assert!(store::load("garbage").is_none());
+    assert!(store::load("notely 3\n").is_none(), "a newer version is not guessed at");
 }
 
 #[test]
@@ -624,7 +625,9 @@ fn undoable(e: &mut Editor, what: &str, command: impl FnOnce(&mut Editor)) {
 
 #[test]
 fn every_command_is_one_undo_step() {
-    let mut e = Editor::from_blocks(markdown::parse("# Title\n\none two\n\n- a\n  - b\n- [ ] todo\n\n```\nlet x;\n```\n\nlast"));
+    let mut e = Editor::from_blocks(markdown::parse(
+        "# Title\n\none two\n\n- a\n  - b\n- [ ] todo\n\n```\nlet x;\n```\n\nlast",
+    ));
     let caret = |e: &mut Editor, block, offset| select(e, (block, offset), (block, offset));
 
     // Typing, Enter and deleting.
@@ -746,4 +749,232 @@ fn undo_steps_survive_the_history_limit_being_reached_by_idle_keys() {
     }
     assert!(e.undo());
     assert_eq!(texts(&e), [""]);
+}
+
+/// Blocks as `indent text`.
+fn outline(e: &Editor) -> Vec<String> {
+    e.blocks().iter().map(|b| format!("{} {}", b.indent, b.text.as_str())).collect()
+}
+
+fn pasted(src: &str) -> Editor {
+    Editor::from_blocks(markdown::parse(src))
+}
+
+#[test]
+fn nested_blocks_go_along_when_their_parent_is_indented_or_moved() {
+    let mut e = pasted("- a\n- b\n  - c\n    - d\n- e");
+    select(&mut e, (1, 0), (1, 0));
+    e.tab(false);
+    assert_eq!(outline(&e), ["0 a", "1 b", "2 c", "3 d", "0 e"]);
+    e.tab(true);
+    assert_eq!(outline(&e), ["0 a", "0 b", "1 c", "2 d", "0 e"]);
+
+    e.move_blocks(false);
+    assert_eq!(outline(&e), ["0 a", "0 e", "0 b", "1 c", "2 d"]);
+    assert_eq!(e.selection().focus, Pos::new(2, 0));
+    e.move_blocks(true);
+    e.move_blocks(true);
+    assert_eq!(outline(&e), ["0 b", "1 c", "2 d", "0 a", "0 e"]);
+    // Down past a block goes past what is nested in that too.
+    select(&mut e, (3, 0), (3, 0));
+    e.move_blocks(true);
+    assert_eq!(outline(&e), ["0 a", "0 b", "1 c", "2 d", "0 e"]);
+    // Above its parent a block is no longer nested in it.
+    select(&mut e, (3, 0), (3, 0));
+    e.move_blocks(true);
+    assert_eq!(outline(&e), ["0 a", "0 b", "1 d", "1 c", "0 e"]);
+
+    // Backspace, and Enter on an empty item, take a block out the same way.
+    let mut e = pasted("- a\n  - b\n    - c");
+    select(&mut e, (1, 0), (1, 0));
+    e.set_kind(Kind::Paragraph);
+    e.delete_backward();
+    assert_eq!(outline(&e), ["0 a", "0 b", "1 c"]);
+}
+
+#[test]
+fn tab_indents_the_selected_lines_of_code() {
+    let mut e = pasted("```\none\ntwo\n\nfour\n```");
+    select(&mut e, (0, 1), (0, 6));
+    e.tab(false);
+    assert_eq!(texts(&e), ["  one\n  two\n\nfour"]);
+    assert_eq!((e.selection().anchor.offset, e.selection().focus.offset), (3, 10));
+    e.tab(true);
+    assert_eq!(texts(&e), ["one\ntwo\n\nfour"]);
+    assert_eq!((e.selection().anchor.offset, e.selection().focus.offset), (1, 6));
+    e.tab(true);
+    assert_eq!(texts(&e), ["one\ntwo\n\nfour"]);
+    // Whole lines are selected up to the start of the next, which is not.
+    select(&mut e, (0, 0), (0, 4));
+    e.tab(false);
+    assert_eq!(texts(&e), ["  one\ntwo\n\nfour"]);
+    assert_eq!((e.selection().anchor.offset, e.selection().focus.offset), (0, 6));
+    select(&mut e, (0, 4), (0, 4));
+    e.tab(true);
+    assert_eq!(texts(&e), ["one\ntwo\n\nfour"]);
+    assert_eq!(e.selection(), Selection::caret(Pos::new(0, 2)));
+}
+
+#[test]
+fn a_formula_is_not_joined_with_text() {
+    let mut e = pasted("$$\nx^2\n$$\n\nafter");
+    select(&mut e, (1, 0), (1, 0));
+    e.delete_backward();
+    assert_eq!(texts(&e), ["x^2", "after"]);
+    assert_eq!(e.selection(), Selection::caret(Pos::new(0, 3)));
+    // An empty paragraph below one still goes.
+    select(&mut e, (1, 0), (1, 5));
+    e.delete_selection();
+    e.delete_backward();
+    assert_eq!(texts(&e), ["x^2"]);
+    let mut e = pasted("before\n\n$$\nx^2\n$$");
+    select(&mut e, (0, 6), (0, 6));
+    e.delete_forward();
+    assert_eq!(texts(&e), ["before", "x^2"]);
+}
+
+#[test]
+fn text_typed_over_formatted_text_takes_its_formatting() {
+    let mut e = pasted("a **bold** [one **two**](u) c");
+    e.replace_text(0, 2..3, "B");
+    assert!(e.blocks()[0].text.has_mark(2..6, mark::BOLD));
+    select(&mut e, (0, 2), (0, 6));
+    typed(&mut e, "new");
+    assert_eq!(texts(&e), ["a new one two c"]);
+    assert!(e.blocks()[0].text.has_mark(2..5, mark::BOLD));
+    // Between two parts of one link is inside it.
+    select(&mut e, (0, 10), (0, 10));
+    typed(&mut e, "x ");
+    assert_eq!(e.link_at_caret().unwrap().0, Selection { anchor: Pos::new(0, 6), focus: Pos::new(0, 15) });
+    // Text put in place of a whole link is not a link.
+    select(&mut e, (0, 6), (0, 15));
+    typed(&mut e, "gone");
+    assert_eq!(texts(&e), ["a new gone c"]);
+    assert!(e.link_span_at(Pos::new(0, 8)).is_none());
+}
+
+#[test]
+fn pasted_pieces_of_a_line_keep_their_spaces() {
+    let mut e = editor("ab");
+    select(&mut e, (0, 1), (0, 1));
+    e.paste(" ");
+    e.paste("**x** ");
+    assert_eq!(texts(&e), ["a x b"]);
+    // Line ends of other systems.
+    let mut e = editor("");
+    e.paste("one\r\ntwo\rthree");
+    assert_eq!(texts(&e), ["one", "two", "three"]);
+    // Code takes what is pasted as it is, whatever else was selected.
+    let mut e = pasted("```\nlet\n```\n\nafter");
+    select(&mut e, (0, 3), (1, 5));
+    e.paste(" **a**");
+    assert_eq!(texts(&e), ["let **a**"]);
+}
+
+#[test]
+fn copying_up_to_the_start_of_a_block_leaves_it_out() {
+    let mut e = pasted("- a\n- b");
+    select(&mut e, (0, 0), (1, 0));
+    assert_eq!(e.selection_markdown(), "- a");
+}
+
+#[test]
+fn links_with_brackets_in_their_address() {
+    let e = editor("see [Rust](https://e.org/Rust_(language)) now");
+    assert_eq!(texts(&e), ["see Rust now"]);
+    assert_eq!(e.blocks()[0].text.link_at(4).as_deref(), Some("https://e.org/Rust_(language)"));
+    for (src, text, url) in [
+        ("[1] and [docs](u)", "[1] and docs", "u"),
+        ("[a](<my file.txt>)", "a", "my file.txt"),
+        ("[a](u \"the title\") b", "a b", "u"),
+        ("[a \\] b](u)", "a ] b", "u"),
+        ("[a](x(y)", "[a](x(y)", ""),
+        ("[](u)", "[](u)", ""),
+    ] {
+        let block = &markdown::parse(src)[0];
+        assert_eq!(block.text.as_str(), text, "{src}");
+        let link = block.text.runs().find_map(|(_, a)| a.link.clone());
+        assert_eq!(link.as_deref().unwrap_or(""), url, "{src}");
+    }
+}
+
+#[test]
+fn text_that_only_starts_like_a_code_block_or_formula_does_not_swallow_the_rest() {
+    for first in ["```code``` in text", "$$x$$ is nice", "$$ 5, or so", "$$a$$ and $$b$$"] {
+        let blocks = markdown::parse(&format!("{first}\n\nnext"));
+        assert_eq!(blocks.iter().map(|b| b.kind).collect::<Vec<_>>(), [Kind::Paragraph; 2], "{first}");
+    }
+    let blocks = markdown::parse("````md\n```\nx\n```\n````\n\n~~~js title=\"a\"\ny\n~~~\n\n```math\nz\n```\n\nend");
+    let got: Vec<_> = blocks.iter().map(|b| (b.kind, b.text.as_str())).collect();
+    assert_eq!(got, [(Kind::Code, "```\nx\n```"), (Kind::Code, "y"), (Kind::Math, "z"), (Kind::Paragraph, "end")]);
+    assert_eq!(markdown::serialize(&blocks[1..2]), "```javascript\ny\n```");
+}
+
+#[test]
+fn lists_nest_whatever_the_width_of_their_indent() {
+    for src in ["- a\n  - b\n    - c\n- d", "- a\n    - b\n        - c\n- d", "- a\n\t- b\n\t\t- c\n- d"] {
+        assert_eq!(outline(&pasted(src)), ["0 a", "1 b", "2 c", "0 d"], "{src:?}");
+    }
+    // What a list item holds is indented to its text, which is how other
+    // programs tell that it belongs there.
+    let src = "1. a\n\n   text\n\n   ```\n   x\n     y\n   ```\n\n   - b\n2. c";
+    let e = pasted(src);
+    assert_eq!(outline(&e), ["0 a", "1 text", "1 x\n  y", "1 b", "0 c"]);
+    assert_eq!(markdown::serialize(e.blocks()), src);
+}
+
+#[test]
+fn a_damaged_line_does_not_cost_the_document() {
+    let saved = "notely 2\r\nTitle\t\t\r\np00\tone\t3:1\r\nz90\tfrom the future\t\r\n\r\nno tabs at all\r\np00\ttwo\t1:300 9:9\r\n";
+    let (page, blocks) = store::load(saved).expect("loads");
+    assert_eq!(page.title, "Title");
+    let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(texts, ["one", "from the future", "no tabs at all", "two"]);
+    assert!(blocks[0].text.has_mark(0..3, mark::BOLD));
+    // Run lengths that add up to more than a number can hold.
+    let huge = format!("notely 2\n\t\t\np00\tab\t{}:0 3:1", usize::MAX);
+    assert_eq!(store::load(&huge).unwrap().1[0].text.as_str(), "ab");
+}
+
+/// The time it takes to read text grows with its length, not faster: text
+/// full of markers that are never closed is what makes a parser search again
+/// and again. The slowest of these takes some milliseconds, optimised.
+#[test]
+fn unclosed_markers_do_not_make_reading_slow() {
+    let started = std::time::Instant::now();
+    for piece in [
+        "[",
+        "[a](b",
+        "*a ",
+        "**a _b ",
+        "`a``",
+        "_*a",
+        "<u>",
+        "<span style=\"color:red\">",
+        "$$ a\n",
+        "a\\\n",
+        "- a\n ",
+    ] {
+        markdown::parse(&piece.repeat(20_000));
+    }
+    assert!(started.elapsed().as_secs() < 20, "took {:?}", started.elapsed());
+}
+
+#[test]
+fn an_emoji_is_one_character_however_it_is_made() {
+    // A family, a flag, a skin tone, and a letter with its accent apart.
+    for c in ["👨‍👩‍👧", "🇺🇦", "👍🏽", "e\u{301}"] {
+        let text = RichText::plain(&format!("a{c}{c}b"));
+        let ends = [1, 1 + c.len(), 1 + 2 * c.len()];
+        assert_eq!(ends.map(|at| text.next_offset(at)), [Some(ends[1]), Some(ends[2]), Some(text.len())], "{c}");
+        assert_eq!(ends.map(|at| text.prev_offset(at)), [Some(0), Some(1), Some(ends[1])], "{c}");
+        assert_eq!((text.prev_offset(0), text.next_offset(text.len())), (None, None));
+
+        let mut e = Editor::from_blocks(vec![Block::new(Kind::Paragraph, text)]);
+        select(&mut e, (0, ends[1]), (0, ends[1]));
+        e.delete_backward();
+        assert_eq!(texts(&e), [format!("a{c}b")]);
+        e.delete_forward();
+        assert_eq!(texts(&e), ["ab"]);
+    }
 }

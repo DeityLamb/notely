@@ -4,11 +4,11 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::history::Edit;
 use super::Editor;
+use super::history::Edit;
 use crate::doc::{Kind, Pos, Selection};
 use crate::markdown;
-use crate::text::{mark, RichText};
+use crate::text::{RichText, mark};
 
 enum Format {
     Block(Kind, bool),
@@ -109,22 +109,15 @@ fn block_marker(before: &str) -> Option<(Kind, bool)> {
 fn link(before: &str) -> Option<Format> {
     let mid = before.rfind("](")?;
     let open = before[..mid].rfind('[')?;
-    let url = &before[mid + 2..before.len() - 1];
-    if mid == open + 1 || url.is_empty() || url.contains(char::is_whitespace) {
-        return None;
-    }
-    Some(Format::Link { open, label_end: mid, url: Rc::from(url) })
+    let (len, url) = markdown::link_target(&before[mid + 1..])?;
+    let complete = mid > open + 1 && mid + 1 + len == before.len();
+    complete.then(|| Format::Link { open, label_end: mid, url: Rc::from(url) })
 }
 
 /// A span like `**bold**` that the delimiter at the end of `before` closes.
 fn closed_mark(before: &str) -> Option<Format> {
-    const RULES: [(&str, u8); 5] = [
-        ("**", mark::BOLD),
-        ("~~", mark::STRIKE),
-        ("`", mark::CODE),
-        ("*", mark::ITALIC),
-        ("_", mark::ITALIC),
-    ];
+    const RULES: [(&str, u8); 5] =
+        [("**", mark::BOLD), ("~~", mark::STRIKE), ("`", mark::CODE), ("*", mark::ITALIC), ("_", mark::ITALIC)];
     for (delim, mark) in RULES {
         if !before.ends_with(delim) {
             continue;

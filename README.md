@@ -90,6 +90,7 @@ or lost. `doc.rs` starts with how this fits together.
   it that this uses SIMD and is optimised for speed, not size.
 - Undo records just the blocks an edit replaced, so history costs as much as
   the edits, not the document.
+- Reading Markdown takes time in proportion to its length, whatever is in it.
 
 ## Editing
 
@@ -102,8 +103,8 @@ or lost. `doc.rs` starts with how this fits together.
 | `**b**`, `*i*`, `~~s~~`, `` `c` ``, `[text](url)` | inline formatting |
 | Ctrl+B / I / U / E, Ctrl+Shift+S, Ctrl+K | bold, italic, underline, code, strike, link |
 | Ctrl+Shift+0…9 | text, H1–H3, to-do, bullet, numbered, quote, code, equation |
-| Tab / Shift+Tab | indent / outdent |
-| Ctrl+Shift+↑ / ↓ | move blocks |
+| Tab / Shift+Tab | indent / outdent, with what is nested; in code, the selected lines |
+| Ctrl+Shift+↑ / ↓ | move blocks, with what is nested in them |
 | Ctrl+Enter | check a to-do, or leave a code block |
 | Shift+Enter | line break inside a block |
 | Ctrl+Z / Ctrl+Shift+Z | undo / redo |
@@ -159,3 +160,9 @@ line wrapping, and a copy button. Unwrapped code scrolls sideways.
 The document is saved as you type: to `localStorage` in the browser, to
 `notely/document.notely` in the user data directory on desktop. Copy puts
 Markdown on the clipboard, and pasting Markdown creates blocks.
+Formatting that Markdown's asterisks cannot express, like italics that end in a
+bracket inside a word, is written as HTML (`<i>`), which Markdown allows.
+
+A damaged line in a saved document costs only that line. A document that
+cannot be read at all, say because a newer version saved it, is copied to
+`unreadable.notely` before anything is saved over it.

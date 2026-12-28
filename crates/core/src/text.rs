@@ -4,6 +4,8 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 pub mod mark {
     pub const BOLD: u8 = 1;
     pub const ITALIC: u8 = 2;
@@ -11,6 +13,8 @@ pub mod mark {
     pub const STRIKE: u8 = 8;
     pub const CODE: u8 = 16;
     pub const ALL: [u8; 5] = [BOLD, ITALIC, UNDERLINE, STRIKE, CODE];
+    /// Every mark at once.
+    pub const MASK: u8 = BOLD | ITALIC | UNDERLINE | STRIKE | CODE;
 }
 
 /// The colours text and its background can have, by name; `Attrs` holds an
@@ -62,9 +66,9 @@ impl RichText {
 
     /// Rebuilds a text from stored parts, rejecting runs that do not tile it.
     pub fn from_parts(text: String, runs: Vec<Run>) -> Option<Self> {
-        let mut end = 0;
+        let mut end = 0usize;
         for r in &runs {
-            end += r.len;
+            end = end.checked_add(r.len)?;
             if r.len == 0 || !text.is_char_boundary(end) {
                 return None;
             }
@@ -89,6 +93,17 @@ impl RichText {
         self.text.is_empty()
     }
 
+    /// Where the character after `at` ends, if there is one: a character as
+    /// readers see it, like a flag or a family emoji, which is many `char`s.
+    pub fn next_offset(&self, at: usize) -> Option<usize> {
+        self.text[at..].graphemes(true).next().map(|c| at + c.len())
+    }
+
+    /// Where the character before `at` starts, if there is one.
+    pub fn prev_offset(&self, at: usize) -> Option<usize> {
+        self.text[..at].graphemes(true).next_back().map(|c| at - c.len())
+    }
+
     pub fn run_count(&self) -> usize {
         self.runs.len()
     }
@@ -98,112 +113,92 @@ impl RichText {
     }
 
     pub fn runs(&self) -> impl Iterator<Item = (&str, &Attrs)> {
+        self.spans().map(|(r, attrs)| (&self.text[r], attrs))
+    }
+
+    /// Every run as the range it covers.
+    fn spans(&self) -> impl Iterator<Item = (Range<usize>, &Attrs)> {
         let mut start = 0;
         self.runs.iter().map(move |r| {
-            let s = &self.text[start..start + r.len];
-            start += r.len;
-            (s, &r.attrs)
+            let span = start..start + r.len;
+            start = span.end;
+            (span, &r.attrs)
         })
     }
 
-    /// Index and start offset of the run holding the char that ends at `at`
-    /// (the first run for `at == 0`).
-    pub fn locate(&self, at: usize) -> (usize, usize) {
-        let mut start = 0;
-        for (i, r) in self.runs.iter().enumerate() {
-            if at <= start + r.len {
-                return (i, start);
-            }
-            start += r.len;
-        }
-        (self.runs.len().saturating_sub(1), start)
+    /// The runs that have a char in `r`.
+    fn spans_in(&self, r: Range<usize>) -> impl Iterator<Item = (Range<usize>, &Attrs)> {
+        self.spans().filter(move |(span, _)| span.start < r.end && span.end > r.start)
     }
 
     /// Attributes newly typed text takes at `at`: those of the char before
     /// it. A link is not extended past either of its ends.
     pub fn attrs_at(&self, at: usize) -> Attrs {
-        let mut start = 0;
-        for r in &self.runs {
-            let end = start + r.len;
-            if at <= end {
-                let mut a = r.attrs.clone();
-                if at == end || at == start {
-                    a.link = None;
-                }
-                return a;
-            }
-            start = end;
+        let mut attrs = self.spans().find(|(span, _)| at <= span.end).map_or_else(Attrs::default, |(_, a)| a.clone());
+        if at == 0 || attrs.link != self.link_at(at) {
+            attrs.link = None;
         }
-        Attrs::default()
+        attrs
     }
 
-    /// Link of the char starting at `at`.
-    pub fn link_at(&self, at: usize) -> Option<Rc<str>> {
-        let mut start = 0;
-        for r in &self.runs {
-            if at < start + r.len {
-                return r.attrs.link.clone();
-            }
-            start += r.len;
+    /// Attributes that text put in place of `r` takes: those of the first
+    /// char it replaces. A link replaced whole is gone.
+    pub fn attrs_over(&self, r: Range<usize>) -> Attrs {
+        if r.is_empty() {
+            return self.attrs_at(r.start);
         }
-        None
+        let mut attrs = self.spans_in(r.clone()).next().map_or_else(Attrs::default, |(_, a)| a.clone());
+        let goes_on = self.link_at(r.end) == attrs.link || (r.start > 0 && self.link_at(r.start - 1) == attrs.link);
+        if !goes_on {
+            attrs.link = None;
+        }
+        attrs
+    }
+
+    /// Link of the char that has the byte `at`.
+    pub fn link_at(&self, at: usize) -> Option<Rc<str>> {
+        self.spans().find(|(span, _)| at < span.end)?.1.link.clone()
     }
 
     /// Extent and target of the link that covers or touches offset `at`.
     pub fn link_span(&self, at: usize) -> Option<(Range<usize>, Rc<str>)> {
         let hit = |span: &(Range<usize>, Rc<str>)| span.0.start <= at && at <= span.0.end;
-        let mut span: Option<(Range<usize>, Rc<str>)> = None;
-        let mut start = 0;
-        for r in &self.runs {
-            let end = start + r.len;
-            match (&mut span, &r.attrs.link) {
-                (Some((range, url)), Some(link)) if url == link => range.end = end,
+        let mut link: Option<(Range<usize>, Rc<str>)> = None;
+        for (span, attrs) in self.spans() {
+            match (&mut link, &attrs.link) {
+                (Some((range, url)), Some(next)) if url == next => range.end = span.end,
                 _ => {
-                    if span.as_ref().is_some_and(hit) {
-                        return span;
+                    if link.as_ref().is_some_and(hit) {
+                        return link;
                     }
-                    span = r.attrs.link.clone().map(|link| (start..end, link));
+                    link = attrs.link.clone().map(|url| (span, url));
                 }
             }
-            start = end;
         }
-        span.filter(hit)
+        link.filter(hit)
     }
 
     /// True when every char in `r` carries `mark`.
     pub fn has_mark(&self, r: Range<usize>, mark: u8) -> bool {
-        let mut start = 0;
-        for run in &self.runs {
-            let end = start + run.len;
-            if start < r.end && end > r.start && run.attrs.marks & mark == 0 {
-                return false;
-            }
-            start = end;
-        }
-        !r.is_empty()
+        !r.is_empty() && self.spans_in(r).all(|(_, a)| a.marks & mark != 0)
     }
 
     /// The value `get` gives every char in `r`, if they all agree.
     pub fn shared<T: PartialEq>(&self, r: Range<usize>, get: impl Fn(&Attrs) -> T) -> Option<T> {
-        let mut shared = None;
-        let mut start = 0;
-        for run in &self.runs {
-            let end = start + run.len;
-            if start < r.end && end > r.start {
-                let value = get(&run.attrs);
-                match &shared {
-                    Some(s) if *s != value => return None,
-                    Some(_) => {}
-                    None => shared = Some(value),
-                }
-            }
-            start = end;
-        }
-        shared
+        let mut values = self.spans_in(r).map(|(_, a)| get(a));
+        let first = values.next()?;
+        values.all(|v| v == first).then_some(first)
     }
 
     pub fn push(&mut self, s: &str, attrs: &Attrs) {
-        self.insert(self.text.len(), s, attrs);
+        if s.is_empty() {
+            return;
+        }
+        self.text.push_str(s);
+        match self.runs.last_mut() {
+            Some(last) if last.attrs == *attrs => last.len += s.len(),
+            _ => self.runs.push(Run { len: s.len(), attrs: attrs.clone() }),
+        }
     }
 
     pub fn insert(&mut self, at: usize, s: &str, attrs: &Attrs) {
@@ -241,18 +236,10 @@ impl RichText {
     }
 
     pub fn slice(&self, r: Range<usize>) -> RichText {
-        let mut out = RichText::new();
-        let mut start = 0;
-        for run in &self.runs {
-            let end = start + run.len;
-            let (s, e) = (start.max(r.start), end.min(r.end));
-            if s < e {
-                out.runs.push(Run { len: e - s, attrs: run.attrs.clone() });
-            }
-            start = end;
-        }
-        out.text.push_str(&self.text[r]);
-        out
+        let runs = self
+            .spans_in(r.clone())
+            .map(|(span, attrs)| Run { len: span.end.min(r.end) - span.start.max(r.start), attrs: attrs.clone() });
+        RichText { runs: runs.collect(), text: self.text[r].to_owned() }
     }
 
     /// Keeps `..at` and returns `at..`.

@@ -1,7 +1,7 @@
 //! The scanner that cuts the text of a code block into tokens.
 
-use super::langs::{guess, Lang};
-use super::{Token, LANGUAGES};
+use super::langs::{Lang, guess};
+use super::{LANGUAGES, Token};
 
 /// Named values, coloured like numbers in every language.
 const CONSTANTS: [&str; 9] = ["true", "false", "null", "nil", "None", "True", "False", "undefined", "NULL"];
@@ -55,9 +55,10 @@ fn comment(lang: &Lang, src: &str, at: usize) -> Option<usize> {
     // A `#` or `--` comment needs space before it (`$#`, `x--`), and a
     // `//` must not be the one in `https://`.
     let apart = at == 0 || bytes[at - 1].is_ascii_whitespace();
-    let line = lang.line.iter().any(|mark| {
-        rest.starts_with(mark) && if *mark == "//" { at == 0 || bytes[at - 1] != b':' } else { apart }
-    });
+    let line = lang
+        .line
+        .iter()
+        .any(|mark| rest.starts_with(mark) && if *mark == "//" { at == 0 || bytes[at - 1] != b':' } else { apart });
     if line {
         return Some(rest.find('\n').unwrap_or(rest.len()));
     }

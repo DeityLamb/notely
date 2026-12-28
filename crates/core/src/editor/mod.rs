@@ -22,7 +22,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use crate::doc::{Block, Kind, Page, Pos, Selection};
-use crate::text::{mark, Attrs, RichText};
+use crate::text::{Attrs, RichText, mark};
 use history::{Edit, Group};
 
 pub struct Editor {
@@ -125,10 +125,7 @@ impl Editor {
         let ranges = self.sel_ranges();
         mark::ALL
             .into_iter()
-            .filter(|&m| {
-                !ranges.is_empty()
-                    && ranges.iter().all(|(i, r)| self.blocks[*i].text.has_mark(r.clone(), m))
-            })
+            .filter(|&m| !ranges.is_empty() && ranges.iter().all(|(i, r)| self.blocks[*i].text.has_mark(r.clone(), m)))
             .sum()
     }
 
@@ -162,10 +159,7 @@ impl Editor {
     /// The link covering or touching `pos`: its extent and target.
     pub fn link_span_at(&self, pos: Pos) -> Option<(Selection, Rc<str>)> {
         let (range, url) = self.blocks.get(pos.block)?.text.link_span(pos.offset)?;
-        let span = Selection {
-            anchor: Pos::new(pos.block, range.start),
-            focus: Pos::new(pos.block, range.end),
-        };
+        let span = Selection { anchor: Pos::new(pos.block, range.start), focus: Pos::new(pos.block, range.end) };
         Some((span, url))
     }
 
@@ -180,6 +174,14 @@ impl Editor {
             Some((p, attrs)) if *p == pos => attrs.clone(),
             _ => b.text.attrs_at(pos.offset),
         }
+    }
+
+    /// Attributes of text put in place of what is between two positions, or
+    /// typed where they are the same.
+    fn attrs_between(&self, start: Pos, end: Pos) -> Attrs {
+        let text = &self.blocks[start.block].text;
+        let end = if start.block == end.block { end.offset } else { text.len() };
+        if start.offset < end { text.attrs_over(start.offset..end) } else { self.attrs_here(start) }
     }
 
     /// Selected byte range of each formattable block in the selection.

@@ -3,7 +3,7 @@
 //! the caret. See `doc.rs` for why.
 
 use notely_core::highlight::LANGUAGES;
-use notely_core::{Block, Kind, MAX_INDENT};
+use notely_core::{Block, Kind, Numbering};
 use rune::{
     col, el, icon, rich, row, text, text_input, Color, Cursor, Cx, El, HelpLook, Link, ScrollSpec, Side, Span, TextHighlight, Transition, Tx,
 };
@@ -270,23 +270,17 @@ fn document(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> El {
     // A formula has to know how wide the column is.
     let width = (cx.window_width() - 2.0 * MARGIN).clamp(120.0, WIDTH);
     let mut column = col().key("column").w_full().max_w(WIDTH + 2.0 * MARGIN);
-    let mut numbers = [0u32; MAX_INDENT as usize + 1];
+    let mut numbering = Numbering::default();
     let mut list: Option<El> = None;
     let linking = matches!(s.link, LinkUi::Edit { .. });
     let across = s.across().map_or(0..0, |sel| sel.start().block..sel.end().block + 1);
     for (i, b) in blocks.iter().enumerate() {
-        let depth = usize::from(b.indent.min(MAX_INDENT));
-        if b.kind == Kind::Numbered {
-            numbers[depth] += 1;
-            numbers[depth + 1..].fill(0);
-        } else {
-            numbers[depth..].fill(0);
-        }
+        let number = numbering.number(b);
         // A block looks the same until something here changes. The one with the
         // caret is drawn anew every time: its field changes on its own. A
         // cached block goes by the cache's key, so that is its row's.
         let id = b.id;
-        let build = || block(s, i, numbers[depth], width, scale, pal);
+        let build = || block(s, i, number, width, scale, pal);
         let el = if s.live == Some(id) || linking {
             build()
         } else {
@@ -296,7 +290,7 @@ fn document(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> El {
             let math = (b.kind == Kind::Math).then(|| (s.shown_tex(i), width.to_bits(), scale.to_bits()));
             let picked = s.picked.is_some_and(|(a, z)| (a.min(z)..=a.max(z)).contains(&i));
             let hot = on(s.hot).then_some((s.typing, s.menu.is_some(), s.selecting));
-            rune::memo(format!("w{id}"), (b.rev, i == 0, numbers[depth], pal.dark, picked, across.contains(&i), hot, (drag, open, math)), build)
+            rune::memo(format!("w{id}"), (b.rev, i == 0, number, pal.dark, picked, across.contains(&i), hot, (drag, open, math)), build)
         };
         // Items that follow each other are one list.
         if b.kind.is_list() {
