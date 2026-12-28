@@ -8,6 +8,15 @@ lto = true
 codegen-units = 1
 panic = "abort"
 
+# Small, except for what runs for every pixel when Rune paints on the
+# processor: optimised for size that is many times slower.
+[profile.release.package.rune-cpu-boot]
+opt-level = 3
+[profile.release.package.rune-paint]
+opt-level = 3
+[profile.release.package.rune-text-raster]
+opt-level = 3
+
 # The same app, built in a fraction of the time: for trying a change out.
 [profile.quick]
 inherits = "release"

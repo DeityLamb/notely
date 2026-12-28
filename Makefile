@@ -10,7 +10,7 @@ PROFILE ?= release
 build:
 	cargo build --profile $(PROFILE) --target $(TARGET) -p notely-app
 	wasm-bindgen target/$(TARGET)/$(PROFILE)/notely.wasm --target web --no-typescript --remove-name-section --remove-producers-section --out-dir www/pkg
-	@if [ $(PROFILE) = release ] && command -v wasm-opt >/dev/null; then wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue www/pkg/notely_bg.wasm -o www/pkg/notely_bg.wasm; fi
+	@if [ $(PROFILE) = release ] && command -v wasm-opt >/dev/null; then wasm-opt -Oz --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue www/pkg/notely_bg.wasm -o www/pkg/notely_bg.wasm; fi
 	@ls -l www/pkg/notely_bg.wasm | awk '{printf "wasm: %.0f KB\n", $$5 / 1024}'
 
 serve: build

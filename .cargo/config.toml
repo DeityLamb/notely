@@ -1,0 +1,4 @@
+# Without WebGPU, Rune paints on the processor: with SIMD that is several
+# pixels at a time. Every browser since 2023 has it.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

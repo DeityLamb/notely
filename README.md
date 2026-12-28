@@ -84,6 +84,10 @@ or lost. `doc.rs` starts with how this fits together.
 - The document is a flat list of blocks; nesting is an indent level.
 - Each block has a revision number. A block is drawn again only when that, or
   something else its look depends on, has changed.
+- In the browser the graphics card draws the page if WebGPU is there. Where it
+  is not (often Chrome on Linux, and any page not served over https) Rune
+  paints on the processor. `.cargo/config.toml` and the release profile see to
+  it that this uses SIMD and is optimised for speed, not size.
 - Undo records just the blocks an edit replaced, so history costs as much as
   the edits, not the document.
 
