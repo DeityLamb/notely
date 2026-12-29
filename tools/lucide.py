@@ -38,7 +38,6 @@ ICONS = {
     "EXPAND": "maximize-2",
     "SIDE_PEEK": "panel-right",
     "CENTER_PEEK": "square-square",
-    "FULL_PAGE": "maximize",
 }
 
 HEAD = '''//! The icons of buttons, from Lucide {version} (ISC, some of them MIT: see

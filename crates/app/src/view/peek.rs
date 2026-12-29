@@ -1,14 +1,14 @@
 //! How the page peeked at is framed: over the right half of the other page or
 //! over its middle, under a bar with its buttons.
 
-use rune::{Align, Color, El, HasPopup, Side, Tx, el, icon, row, text};
+use rune::{Color, El, Tx, el, row};
 
 use super::head::path;
 use crate::doc::Doc;
 use crate::icons;
 use crate::pages::shown_title;
-use crate::theme::{Palette, label};
-use crate::ui::{Fade, Slide, TOOL, Tool, button, close_outside, popup, tool};
+use crate::theme::Palette;
+use crate::ui::{Fade, Slide, TOOL, Tool, tool};
 use crate::window::{Ask, Mode, Window};
 
 /// Narrowest a page is over half of another one. In a window too narrow for
@@ -25,8 +25,8 @@ const SHADE: f32 = 0.4;
 const CLOSE: Tool = Tool::new("Close", &["Esc"], &icons::CLOSE);
 const CLOSE_SIDE: Tool = Tool::new("Close", &["Esc"], &icons::CLOSE_SIDE);
 const FULL: Tool = Tool::new("Open in full page", &["Ctrl", "Enter"], &icons::EXPAND);
-/// The key of the button that opens the menu with the modes.
-const MODE: &str = "peek-mode";
+const SIDE: Tool = Tool::new("Side peek", &[], &icons::SIDE_PEEK);
+const CENTER: Tool = Tool::new("Center peek", &[], &icons::CENTER_PEEK);
 
 /// What the page peeked at covers of the other one.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,7 @@ enum Kind {
 pub struct Place {
     kind: Kind,
     left: f32,
+    top: f32,
     pub width: f32,
     height: f32,
 }
@@ -55,29 +56,38 @@ impl Place {
 }
 
 pub fn place(mode: Mode, (window, height): (f32, f32)) -> Place {
-    let (kind, width) = match mode {
-        _ if window < 2.0 * NARROWEST => (Kind::Whole, window),
-        Mode::Side => (Kind::Half, (window / 2.0).round()),
-        Mode::Center => (Kind::Middle, (window - 2.0 * AROUND).min(WIDEST)),
-    };
-    let height = if kind == Kind::Middle { height - 2.0 * AROUND } else { height };
-    Place { kind, left: ((window - width) / 2.0).round(), width, height }
+    let half = (window / 2.0).round();
+    match mode {
+        _ if window < 2.0 * NARROWEST => Place { kind: Kind::Whole, left: 0.0, top: 0.0, width: window, height },
+        Mode::Side => Place { kind: Kind::Half, left: window - half, top: 0.0, width: half, height },
+        Mode::Center => {
+            let width = (window - 2.0 * AROUND).min(WIDEST);
+            let left = ((window - width) / 2.0).round();
+            Place { kind: Kind::Middle, left, top: AROUND, width, height: height - 2.0 * AROUND }
+        }
+    }
 }
 
-/// Puts `page` into its place.
-pub fn frame(doc: &Doc, page: El, place: &Place, pal: &Palette) -> El {
-    let page = page.role("complementary").label(format!("{}, peek", shown_title(doc.ed.page())));
+/// Puts `page` into its place, over what darkens the other one if anything
+/// does. It is the same element in every place, so it moves between them.
+pub fn frame(doc: &Doc, page: El, place: &Place, pal: &Palette) -> Vec<El> {
+    let page = page
+        .role("complementary")
+        .label(format!("{}, peek", shown_title(doc.ed.page())))
+        .absolute(place.left, place.top)
+        .h(place.height);
     match place.kind {
-        Kind::Half => {
-            page.border_sides([0.0, 0.0, 0.0, 1.0], pal.line).pin(None, Some(0.0), Some(0.0), Some(0.0)).slide()
-        }
+        Kind::Half => vec![page.border_sides([0.0, 0.0, 0.0, 1.0], pal.line).slide()],
         Kind::Middle => {
-            let whole = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-            let shade = whole().fill(Color::srgb(0).alpha(SHADE)).on_background_press(close);
-            let page = page.h(place.height).clip_rounded(10.0).border(1.0, pal.line);
-            whole().key("peek-frame").fade().child(shade).child(page.absolute(place.left, AROUND))
+            let shade = el()
+                .key("peek-shade")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .fill(Color::srgb(0).alpha(SHADE))
+                .on_background_press(close)
+                .fade();
+            vec![shade, page.clip_rounded(10.0).border(1.0, pal.line).fade()]
         }
-        Kind::Whole => page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).slide(),
+        Kind::Whole => vec![page.slide()],
     }
 }
 
@@ -88,68 +98,24 @@ fn close(w: &mut Window, tx: &mut Tx) {
 /// The buttons, and the way within what was peeked at.
 pub fn bar(w: &Window, doc: &Doc, place: &Place, pal: &Palette) -> El {
     let full = |w: &mut Window, tx: &mut Tx| w.ask(Ask::Full, tx);
-    let mode = button(MODE, "Peek mode", pal, |w, _| w.choosing_mode = !w.choosing_mode)
-        .size(TOOL, TOOL)
-        .has_popup(HasPopup::Menu)
-        .expanded(w.choosing_mode)
-        .child(icon(mode_icon(w.mode), 16.0).color(pal.fg));
     // In the middle, a press around it closes it.
     let close_tool = match place.kind {
         Kind::Half => Some(&CLOSE_SIDE),
         Kind::Middle => None,
         Kind::Whole => Some(&CLOSE),
     };
-    let buttons = close_tool.map(|kind| tool(kind, false, pal, close)).into_iter();
-    let buttons = buttons.chain([tool(&FULL, false, pal, full), mode]);
+    let other = match w.mode {
+        Mode::Side => &CENTER,
+        Mode::Center => &SIDE,
+    };
+    // One button, whatever it is for: the keyboard stays on it.
+    let switch = (place.kind != Kind::Whole).then(|| tool(other, false, pal, Window::switch_mode).key("peek-mode"));
+    let buttons = close_tool.map(|kind| tool(kind, false, pal, close).fade()).into_iter();
+    let buttons = buttons.chain([tool(&FULL, false, pal, full)]).chain(switch);
     let taken = 3.0 * TOOL + 24.0;
     row().key("peek-bar").w_full().h(BAR).shrink_by(0.0).px(8.0).gap(2.0).center_y().children(buttons).children(path(
         doc,
         place.width - taken,
         pal,
     ))
-}
-
-fn mode_icon(mode: Mode) -> &'static rune::Icon {
-    match mode {
-        Mode::Side => &icons::SIDE_PEEK,
-        Mode::Center => &icons::CENTER_PEEK,
-    }
-}
-
-/// The menu of ways to look at the page.
-pub fn modes(w: &Window, pal: &Palette) -> Option<El> {
-    if !w.choosing_mode {
-        return None;
-    }
-    let line =
-        |key: &str, name: &'static str, icon_: &'static rune::Icon, on: bool, press: fn(&mut Window, &mut Tx)| {
-            let tick = on.then(|| icon(&icons::TICK, 13.0).color(pal.muted));
-            let label = row()
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .child(icon(icon_, 16.0).color(pal.muted))
-                .child(text(name).font(label(14.0)).color(pal.fg))
-                .child(el().grow(1.0))
-                .children(tick);
-            button(key, name, pal, press).role("menuitemradio").checked(on).w_full().h(30.0).px(10.0).child(label)
-        };
-    let menu = popup("peek-modes", pal)
-        .role("menu")
-        .label("Peek mode")
-        .w(190.0)
-        .focus_group()
-        .child(line("mode-side", "Side peek", &icons::SIDE_PEEK, w.mode == Mode::Side, |w, tx| {
-            w.set_mode(Mode::Side, tx);
-        }))
-        .child(line("mode-center", "Center peek", &icons::CENTER_PEEK, w.mode == Mode::Center, |w, tx| {
-            w.set_mode(Mode::Center, tx);
-        }))
-        .child(line("mode-full", "Full page", &icons::FULL_PAGE, false, |w, tx| w.ask(Ask::Full, tx)));
-    let close = |w: &mut Window| w.choosing_mode = false;
-    Some(
-        close_outside(menu, Some(MODE.to_owned()), close)
-            .on_escape(move |w: &mut Window, _: &mut Tx| close(w))
-            .anchored(MODE, Side::Bottom, Align::Start, 6.0),
-    )
 }

@@ -171,10 +171,10 @@ it can be undone. In Markdown a page is a link on a line of its own,
 
 Alt+click on a page, or Alt+Enter with it selected, opens it over the right
 half of the one it is in, which stays as it is, and both can be edited. The
-buttons in its corner close it (Esc), open it in full (Ctrl+Enter), and choose
-where it is shown: over that half (side peek), over the middle (center peek,
-which a click outside closes), or in full. Side or center is remembered. In a
-narrow window it covers the page.
+buttons in its corner close it (Esc), open it in full (Ctrl+Enter), and move it
+between that half (side peek) and the middle (center peek, which a click
+outside closes). Where it was last is remembered. In a narrow window it covers
+the page.
 
 An equation block holds a formula in TeX (`$$ … $$` in Markdown) and shows
 it typeset, centred; formulas wider than the column are drawn smaller to fit.

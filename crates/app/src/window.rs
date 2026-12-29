@@ -5,11 +5,12 @@
 use std::collections::HashMap;
 
 use notely_core::PageId;
-use rune::{Key, KeyEvent, TextEdit, Tx};
+use rune::{Curve, Easing, Key, KeyEvent, TextEdit, Tx};
 
 use crate::doc::Doc;
 use crate::pages::{self, Closed, Pages, Path};
 use crate::storage;
+use crate::theme::MOVE;
 
 /// Where the way to look at a page is saved.
 const SAVED: &str = "peek";
@@ -138,8 +139,6 @@ pub struct Window {
     pub page: Doc,
     pub peek: Option<Doc>,
     pub mode: Mode,
-    /// The menu with the modes is open.
-    pub choosing_mode: bool,
     /// The pages that were open before.
     closed: HashMap<PageId, Closed>,
     started: bool,
@@ -152,7 +151,7 @@ impl Window {
     }
 
     pub fn new(page: Doc) -> Window {
-        Window { page, peek: None, mode: Mode::default(), choosing_mode: false, closed: HashMap::new(), started: false }
+        Window { page, peek: None, mode: Mode::default(), closed: HashMap::new(), started: false }
     }
 
     /// The editors shown.
@@ -251,7 +250,6 @@ impl Window {
         if let Some(old) = self.peek.replace(doc) {
             self.put_away(old);
         }
-        self.choosing_mode = false;
         self.leave_other(Pane::Peek);
         if let Some(peek) = &mut self.peek {
             peek.arrive(tx);
@@ -274,10 +272,15 @@ impl Window {
         self.open(path, tx);
     }
 
-    pub fn set_mode(&mut self, mode: Mode, tx: &mut Tx) {
-        (self.mode, self.choosing_mode) = (mode, false);
-        mode.save();
-        tx.instant();
+    /// Moves the page peeked at to the other place.
+    pub fn switch_mode(&mut self, tx: &mut Tx) {
+        self.mode = match self.mode {
+            Mode::Side => Mode::Center,
+            Mode::Center => Mode::Side,
+        };
+        self.mode.save();
+        tx.animated();
+        tx.motion_curve(Curve::tween(MOVE, Easing::ENTER));
     }
 
     /// An editor for the page `path` leads to: as it was left, or as saved.
@@ -291,7 +294,6 @@ impl Window {
     }
 
     fn put_away_peek(&mut self) {
-        self.choosing_mode = false;
         if let Some(peek) = self.peek.take() {
             self.put_away(peek);
         }

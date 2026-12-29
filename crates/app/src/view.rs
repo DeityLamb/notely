@@ -72,7 +72,7 @@ pub fn view(w: &Window, cx: &mut Cx<Window>) -> El {
         .child(main);
     if let Some((doc, place)) = &peek {
         let page = editor(doc, place.width, Some(peek::bar(w, doc, place, pal)), cx, pal);
-        root = root.child(peek::frame(doc, page, place, pal)).children(peek::modes(w, pal));
+        root = root.children(peek::frame(doc, page, place, pal));
     }
     for doc in std::iter::once(&w.page).chain(&w.peek) {
         root = root.children(over(doc, cx, pal));
@@ -197,8 +197,7 @@ mod tests {
         check(|w, tx| emoji::picker::toggle(&mut w.page, tx), "the emoji picker");
         check(|w, _| w.page.picker = Some(Picker::Cover), "the covers");
         check(|w, tx| w.ask(Ask::Peek(PageId(1)), tx), "a page over half of it");
-        check(|w, _| w.choosing_mode = true, "the ways to peek");
-        check(|w, _| (w.mode, w.choosing_mode) = (Mode::Center, false), "a page over its middle");
+        check(|w, _| w.mode = Mode::Center, "a page over its middle");
         check(|w, tx| w.ask(Ask::Close, tx), "the page again");
     }
 }

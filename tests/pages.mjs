@@ -309,21 +309,23 @@ test(
 
     await altClick('Inside, page', 30);
     await isPeeking('Inside');
-    await app.click('Peek mode', 10);
-    await app.shot('menu');
-    check(
-      'the menu has three ways',
-      (await app.tree()).filter(l => /^menuitemradio/.test(l)).length === 3,
-      await app.tree(),
-    );
-    await app.click('Center peek', 30);
-    await sleep(300);
+    // Places its left edge goes over. Those not under it are darker.
+    const edgeWay = Array.from({ length: 10 }, (_, i) => [300 + 40 * i, 500]);
+    const isDark = colour => !colour.startsWith('255,255,255');
+    const entering = await app.watch(edgeWay, () => app.click('Center peek', 10));
+    const covered = new Set(edgeWay.map((_, i) => entering.findLastIndex(colours => isDark(colours[i]))));
+    check('it moves to the middle', covered.size > 3, [...covered]);
     check(
       'one is in the middle',
       (await peeked())?.title === 'Inside' && (await widthOf('Inside, peek')) === 860,
       await app.box('Inside, peek'),
     );
     await app.shot('center');
+    const leaving = await app.watch(edgeWay, () => app.click('Side peek', 10));
+    const left = new Set(edgeWay.map((_, i) => leaving.findIndex(colours => isDark(colours[i]))));
+    check('and back to the side', left.size > 3 && (await widthOf('Inside, peek')) === 700, [...left]);
+    await app.click('Center peek', 10);
+    await sleep(300);
     await app.click('inner text', 10);
     await app.key('End');
     await app.type('Z');
@@ -364,6 +366,7 @@ test(
     const box = await app.box('Inside, peek');
     check('in a narrow window it covers the page', box?.[0] === 0 && box[2] === 420, box);
     check('and can be closed there', await app.has('button', 'Close'));
+    check('but not moved', !(await app.has('button', 'Center peek')));
     await app.shot();
   },
   { viewport: { width: 420, height: 800 } },

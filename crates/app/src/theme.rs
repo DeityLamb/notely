@@ -22,6 +22,8 @@ pub const FAMILIES: (&str, &str) = ("Inter", "IBM Plex Mono");
 pub const FADE: f32 = 0.15;
 /// Seconds a page takes to slide in, and out.
 pub const SLIDE: (f32, f32) = (0.16, 0.12);
+/// Seconds it takes to move to another place in the window.
+pub const MOVE: f32 = 0.22;
 
 /// Size of a page's title.
 pub const TITLE: f32 = 40.0;
