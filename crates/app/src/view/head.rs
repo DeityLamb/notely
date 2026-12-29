@@ -1,7 +1,7 @@
 //! The top of a page: the way to it, its cover, icon and title.
 
 use notely_core::Page;
-use rune::{Color, El, Side, Tx, col, el, icon, row, text, text_input};
+use rune::{Color, El, Mods, Side, Tx, col, el, icon, row, text, text_input};
 
 use super::{MARGIN, WIDTH};
 use crate::doc::Doc;
@@ -54,8 +54,9 @@ pub fn path(s: &Doc, width: f32, pal: &Palette) -> Option<El> {
             continue;
         }
         let title = s.pages.title(id);
-        let open = s.pane.on(move |s, _| s.open_page(id, false));
-        let link = button(s.key_of(&format!("path{id}")), title, pal, open).role("link");
+        let link = button(s.key_of(&format!("path{id}")), title, pal, s.pane.on(move |s, tx| s.go_up(id, tx.mods())))
+            .role("link")
+            .on_middle_press(s.pane.on(move |s, tx| s.go_up(id, Mods { cmd: true, ..tx.mods() })));
         bar = bar.child(link.h(26.0).px(6.0).child(named(s.pages.get(id), title, pal.muted))).child(slash());
     }
     let page = s.ed.page();

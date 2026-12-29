@@ -50,13 +50,14 @@ rustup installs them on first use.
   - `doc.rs` an editor of one page: what it shows of the selection. In `doc/`,
     what the keys, typing, the mouse and the title do, and saving
   - `view.rs` how the window looks. In `view/`, the top of a page, its blocks,
-    code, formulas, and the frame of the page peeked at
+    code, formulas, the frame of the page peeked at, and the bar with the tabs
   - `popups.rs` the slash menu, formatting toolbar, link popup, language list
     and equation editor
   - `colors.rs` the toolbar's colour button and picker
   - `theme.rs` colours, fonts and text styles
   - `window.rs` what the window shows: a page, and the one peeked at over
-    it; and going from page to page
+    it; and going from page to page and from tab to tab
+  - `tabs.rs` the tabs of the desktop app, and the history of each
   - `pages.rs` pages within pages: where each is kept, and the way to it
   - `math.rs` formulas: TeX laid out by RaTeX (KaTeX's layout, in Rust) and
     drawn from the KaTeX fonts' outlines at the size shown. The fonts are in
@@ -160,21 +161,35 @@ match), a random emoji, the skin tone, the recent emoji and every emoji by
 category, with a button for each category at the bottom. The skin tone and the
 recent emoji are kept beside the document.
 
-`/page` makes a page inside the page and opens it. There it is a block with
-the page's icon and title: a click, or Enter with it selected, opens it. The
-path at the top leads back, as do Back in the browser and Alt+← (on a Mac only
-the path and the browser do). Each page has an address, an undo history and a
-saved document of its own (`page-<id>.notely`), and is loaded when it is
-opened. Deleting the block of a page leaves that document where it is, so that
-it can be undone. In Markdown a page is a link on a line of its own,
-`[Title](notely:<id>)`.
+`/page` makes a page inside the page and opens it. There it is a block with the
+page's icon and title: a click, or Enter with it selected, opens it. The path
+at the top leads to the pages it is in. Back and forward are the browser's, or
+the arrows at the top of the desktop app's window; Alt+← and Alt+→ do the same
+(not on a Mac). Each page has an address, an undo history and a saved document
+of its own (`page-<id>.notely`), and is loaded when it is opened. Deleting the
+block of a page leaves that document where it is, so that it can be undone. In
+Markdown a page is a link on a line of its own, `[Title](notely:<id>)`.
 
 Alt+click on a page, or Alt+Enter with it selected, opens it over the right
 half of the one it is in, which stays as it is, and both can be edited. The
 buttons in its corner close it (Esc), open it in full (Ctrl+Enter), and move it
 between that half (side peek) and the middle (center peek, which a click
 outside closes). Where it was last is remembered. In a narrow window it covers
-the page.
+the page. A page inside it opens in full with a click, and in its place with
+Alt+click.
+
+Ctrl+click on a page, on the path or on the button that opens in full, or a
+click with the middle button, opens a new tab: one of the browser's, or in the
+desktop app one of its own. Those are in the bar at the top of the window,
+which stands in for the system's title bar, also where a tiling window manager
+would show none. With Shift as well the new tab is shown at once. Ctrl+T opens
+a tab, Ctrl+W closes it, Ctrl+Shift+T opens the one closed last again, Ctrl+Tab
+goes to the next one, and Alt+1…8 to one by its place, Alt+9 to the last (Cmd
+on a Mac). Tabs that do not fit get narrower, then become icons, or the first
+letters of their titles, and then scroll. They are there again the next time
+the app starts. Each has its own history; a page open in several is still
+edited as one. Browser tabs read a page again when they are gone back to after
+another one saved it; two that are changed side by side overwrite each other.
 
 An equation block holds a formula in TeX (`$$ … $$` in Markdown) and shows
 it typeset, centred; formulas wider than the column are drawn smaller to fit.

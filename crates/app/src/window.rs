@@ -1,16 +1,18 @@
 //! What the window shows: a page, and over it the page peeked at, if any. Both
 //! are complete editors (`doc.rs`); the keyboard is in one of them. Going from
-//! page to page is done here: an editor only asks for it.
+//! page to page and from tab to tab is done here: an editor only asks for it.
 
 use std::collections::HashMap;
 
 use notely_core::PageId;
-use rune::{Curve, Easing, Key, KeyEvent, TextEdit, Tx};
+use rune::{Curve, Easing, Key, KeyEvent, KeyPlatform, Mods, PointerButton, TextEdit, Tx};
 
-use crate::doc::Doc;
+use crate::doc::{Doc, digit, letter};
 use crate::pages::{self, Closed, Pages, Path};
 use crate::storage;
+use crate::tabs::{self, Tabs};
 use crate::theme::MOVE;
+use crate::view::tab_key;
 
 /// Where the way to look at a page is saved.
 const SAVED: &str = "peek";
@@ -95,16 +97,24 @@ impl Pane {
 /// What an editor asks of the window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ask {
-    /// Go to a page that this one leads to, or that it is in.
+    /// Go to a page that this one leads to.
     Open(PageId),
+    /// The same in this editor's own place, which may be over another page.
+    Here(PageId),
     /// Show a page over this one.
     Peek(PageId),
-    /// Go back to where this page was opened from.
+    /// Open a page in a new tab, and show that or not.
+    Tab(PageId, bool),
+    /// Go back to the page shown before.
     Back,
+    /// And forward again.
+    Forward,
     /// Close the page peeked at.
     Close,
     /// Go to the page peeked at.
     Full,
+    /// Open the page peeked at in a new tab, and show that or not.
+    FullTab(bool),
 }
 
 /// Where the page peeked at is.
@@ -136,6 +146,8 @@ impl Mode {
 }
 
 pub struct Window {
+    pub tabs: Tabs,
+    /// The page of the tab that is shown.
     pub page: Doc,
     pub peek: Option<Doc>,
     pub mode: Mode,
@@ -146,12 +158,14 @@ pub struct Window {
 
 impl Window {
     pub fn load() -> Window {
-        let (pages, page) = Pages::start();
-        Window { mode: Mode::load(), ..Window::new(Doc::new(Pane::Main, pages, page)) }
+        Window { mode: Mode::load(), ..Window::new(Tabs::load()) }
     }
 
-    pub fn new(page: Doc) -> Window {
-        Window { page, peek: None, mode: Mode::default(), closed: HashMap::new(), started: false }
+    pub fn new(tabs: Tabs) -> Window {
+        let path = tabs.shown().path.clone();
+        let page = Closed::read(path.page());
+        let page = Doc::new(Pane::Main, Pages::new(path).at_blocks(page.ed.blocks()), page);
+        Window { tabs, page, peek: None, mode: Mode::default(), closed: HashMap::new(), started: false }
     }
 
     /// The editors shown.
@@ -180,40 +194,77 @@ impl Window {
     }
 
     fn answer(&mut self, pane: Pane, ask: Ask, tx: &mut Tx) {
-        let is_open = |pane: Pane, id| pane.doc(self).is_some_and(|doc| doc.pages.open() == id);
-        match (ask, pane) {
-            // A page can lead to itself.
-            (Ask::Open(id), _) if is_open(pane, id) => {}
-            (Ask::Peek(id), _) if is_open(Pane::Peek, id) => {}
-            (Ask::Open(id), Pane::Main) => self.open(self.page.pages.path.clone().then(id), tx),
-            (Ask::Open(id), Pane::Peek) => self.open_in_peek(id, tx),
-            (Ask::Peek(id), _) => self.start_peek(id, tx),
-            (Ask::Back, Pane::Main) if cfg!(target_arch = "wasm32") => tx.history_back(),
-            (Ask::Back, _) => match pane.doc(self).and_then(|doc| doc.pages.path.above().last()) {
-                Some(&above) => self.answer(pane, Ask::Open(above), tx),
+        match ask {
+            Ask::Open(id) => self.open(self.path(pane).then(id), tx),
+            Ask::Tab(id, show) => self.open_tab(self.path(pane).then(id), show, tx),
+            Ask::Full => self.open(self.path(Pane::Peek), tx),
+            Ask::FullTab(show) => self.open_tab(self.path(Pane::Peek), show, tx),
+            Ask::Here(id) if pane == Pane::Main => self.open(self.path(pane).then(id), tx),
+            Ask::Here(id) => self.open_in_peek(id, tx),
+            Ask::Peek(id) if pane == Pane::Main => self.start_peek(id, tx),
+            Ask::Peek(id) => self.open_in_peek(id, tx),
+            Ask::Back if pane == Pane::Main => self.step(false, tx),
+            Ask::Back => match self.peek.as_ref().and_then(|peek| peek.pages.path.above().last()) {
+                Some(&above) => self.open_in_peek(above, tx),
                 None => self.close_peek(tx),
             },
-            (Ask::Close, _) => self.close_peek(tx),
-            (Ask::Full, _) => self.open_in_full(tx),
+            Ask::Forward if pane == Pane::Main => self.step(true, tx),
+            Ask::Forward => {}
+            Ask::Close => self.close_peek(tx),
         }
     }
 
-    /// Goes to a page, and puts it into the browser's history.
+    /// The way to the page in a place, from the first page on: one peeked at
+    /// is behind the one it was opened from.
+    fn path(&self, pane: Pane) -> Path {
+        let main = self.page.pages.path.clone();
+        match &self.peek {
+            Some(peek) if pane == Pane::Peek => peek.pages.path.pages().fold(main, Path::then),
+            _ => main,
+        }
+    }
+
+    /// Goes to a page, and keeps the one shown now to go back to.
     fn open(&mut self, path: Path, tx: &mut Tx) {
+        // A page can lead to itself.
+        if path.page() == self.page.pages.open() {
+            return self.close_peek(tx);
+        }
         if let Err(err) = tx.push_url(&pages::address_of(path.page())) {
             crate::log(&format!("notely: could not change the address: {err}"));
         }
+        self.tabs.shown_mut().leave();
         self.show(path, tx);
     }
 
+    /// Shows a page in the tab that is shown.
     fn show(&mut self, path: Path, tx: &mut Tx) {
         self.put_away_peek();
         self.page.save();
-        let doc = self.take(Pane::Main, path);
-        let old = std::mem::replace(&mut self.page, doc);
-        self.put_away(old);
+        self.tabs.shown_mut().path = path.clone();
+        if path.page() == self.page.pages.open() {
+            // Another tab has the same one, maybe by another way.
+            self.page.pages = self.page.pages.at(path, self.page.ed.blocks());
+        } else {
+            let doc = self.take(Pane::Main, path);
+            let old = std::mem::replace(&mut self.page, doc);
+            self.put_away(old);
+        }
+        self.tabs.know(self.page.pages.open(), self.page.ed.page());
+        self.tabs.save();
+        tx.scroll_into_view(tab_key(self.tabs.shown().id));
         self.page.name_window(tx);
         self.page.arrive(tx);
+    }
+
+    /// Goes back, or forward again. In a browser that is up to it, and
+    /// `address_changed` hears of it.
+    pub fn step(&mut self, forward: bool, tx: &mut Tx) {
+        if !tabs::IN_WINDOW {
+            pages::browser_step(forward);
+        } else if let Some(path) = self.tabs.shown_mut().step(forward) {
+            self.show(path, tx);
+        }
     }
 
     /// The browser went back or forward, or its address was edited.
@@ -245,6 +296,9 @@ impl Window {
     }
 
     fn show_in_peek(&mut self, path: Path, tx: &mut Tx) {
+        if self.peek.as_ref().is_some_and(|peek| peek.pages.open() == path.page()) {
+            return;
+        }
         self.save();
         let doc = self.take(Pane::Peek, path);
         if let Some(old) = self.peek.replace(doc) {
@@ -265,13 +319,6 @@ impl Window {
         tx.animated();
     }
 
-    /// Goes to the page peeked at, by the way it was opened.
-    fn open_in_full(&mut self, tx: &mut Tx) {
-        let Some(peek) = &self.peek else { return };
-        let path = peek.pages.path.pages().fold(self.page.pages.path.clone(), Path::then);
-        self.open(path, tx);
-    }
-
     /// Moves the page peeked at to the other place.
     pub fn switch_mode(&mut self, tx: &mut Tx) {
         self.mode = match self.mode {
@@ -281,6 +328,90 @@ impl Window {
         self.mode.save();
         tx.animated();
         tx.motion_curve(Curve::tween(MOVE, Easing::ENTER));
+    }
+
+    // ---- tabs ----
+
+    /// Opens a page in a new tab, and stays in this one unless it is to
+    /// `show` that.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_tab(&mut self, path: Path, show: bool, tx: &mut Tx) {
+        self.save();
+        let id = self.tabs.add(path);
+        if show {
+            self.show_tab(id, tx);
+        } else {
+            self.tabs.save();
+        }
+        tx.animated();
+    }
+
+    /// The browser decides whether it shows a tab, by the keys held.
+    #[cfg(target_arch = "wasm32")]
+    fn open_tab(&mut self, path: Path, _: bool, tx: &mut Tx) {
+        // It reads what is saved.
+        self.save();
+        let here = rune::web::current_url().unwrap_or_default();
+        let app = here.split('#').next().unwrap_or_default();
+        if let Err(err) = tx.open_url(&format!("{app}#{}", path.page())) {
+            crate::log(&format!("notely: could not open a tab: {err}"));
+        }
+    }
+
+    /// Opens the first page in a new tab, and shows that.
+    pub fn new_tab(&mut self, tx: &mut Tx) {
+        let id = self.tabs.add(Path::to(PageId::FIRST));
+        self.show_tab(id, tx);
+        tx.animated();
+    }
+
+    pub fn show_tab(&mut self, id: u32, tx: &mut Tx) {
+        self.keep_peek();
+        if self.tabs.show(id) {
+            self.show_tabs_page(tx);
+        }
+    }
+
+    /// Has the tab that is shown remember what is peeked at in it.
+    fn keep_peek(&mut self) {
+        self.tabs.shown_mut().peek = self.peek.as_ref().map(|peek| peek.pages.path.clone());
+    }
+
+    /// Opens the tab closed last again, as it was.
+    fn reopen_tab(&mut self, tx: &mut Tx) {
+        self.keep_peek();
+        if let Some(id) = self.tabs.reopen() {
+            self.tabs.show(id);
+            self.show_tabs_page(tx);
+        }
+        tx.animated();
+    }
+
+    /// Closes a tab, and with the last one the window.
+    pub fn close_tab(&mut self, id: u32, tx: &mut Tx) {
+        if self.tabs.all().len() == 1 {
+            return tx.close_window();
+        }
+        self.keep_peek();
+        let shown = self.tabs.shown().id;
+        self.tabs.remove(id);
+        if self.tabs.shown().id == shown {
+            self.tabs.save();
+        } else {
+            self.show_tabs_page(tx);
+        }
+        tx.animated();
+    }
+
+    /// Shows the page of the tab that has come to be shown, and the one that
+    /// was peeked at in it.
+    fn show_tabs_page(&mut self, tx: &mut Tx) {
+        let tab = self.tabs.shown_mut();
+        let (path, peek) = (tab.path.clone(), tab.peek.take());
+        self.show(path, tx);
+        if let Some(peek) = peek {
+            self.show_in_peek(peek, tx);
+        }
     }
 
     /// An editor for the page `path` leads to: as it was left, or as saved.
@@ -310,15 +441,71 @@ impl Window {
         self.closed.insert(id, Closed { ed, saver, scroll });
     }
 
+    /// The window came to have the keyboard, or lost it. Another tab of the
+    /// browser reads what this one saved, and may have saved something itself.
+    pub fn focus(&mut self, has: bool, tx: &mut Tx) {
+        if !has {
+            return self.save();
+        }
+        self.closed.retain(|&id, page| !page.saver.is_outdated(id));
+        for pane in [Pane::Main, Pane::Peek] {
+            let Some(old) = pane.doc_mut(self).filter(|doc| doc.is_outdated()) else { continue };
+            let path = old.pages.path.clone();
+            let page = Closed { scroll: old.scroll, ..Closed::read(path.page()) };
+            let mut doc = Doc::new(pane, Pages::new(path).at_blocks(page.ed.blocks()), page);
+            doc.keep_window(old);
+            doc.ed.set_selection(old.ed.selection());
+            let has_keyboard = old.live.is_some() || old.picked.is_some();
+            *old = doc;
+            if has_keyboard {
+                old.show(tx);
+            }
+        }
+    }
+
     // ---- keys and time ----
 
     /// Keys that nothing else has a use for.
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if tabs::IN_WINDOW && self.tab_key(ev, tx) {
+            return true;
+        }
         let closes = ev.key == Key::Escape && self.peek.is_some();
         if closes {
             self.close_peek(tx);
         }
         closes
+    }
+
+    fn tab_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        // As in browsers. On a Mac Alt with a digit types a sign.
+        let Mods { shift, cmd, alt, .. } = ev.mods;
+        let picks = !shift && if KeyPlatform::current().mac() { cmd && !alt } else { alt && !cmd };
+        if let Some(n @ 1..) = digit(tx).filter(|_| picks) {
+            if let Some(id) = self.tabs.nth(n) {
+                self.show_tab(id, tx);
+            }
+            return true;
+        }
+        match (letter(ev, tx), &ev.key) {
+            (Some('t'), _) if shift => self.reopen_tab(tx),
+            (Some('t'), _) => self.new_tab(tx),
+            (Some('w'), _) if !shift => self.close_tab(self.tabs.shown().id, tx),
+            (_, Key::Tab) if ev.mods.ctrl => self.show_tab(self.tabs.beside(shift), tx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The buttons for back and forward that some mice have.
+    pub fn mouse_button(&mut self, button: PointerButton, tx: &mut Tx) -> bool {
+        match button {
+            _ if !tabs::IN_WINDOW => return false,
+            PointerButton::Back => self.step(false, tx),
+            PointerButton::Forward => self.step(true, tx),
+            _ => return false,
+        }
+        true
     }
 
     /// Runs before every frame: whatever waits for its time.
@@ -327,6 +514,7 @@ impl Window {
         if !std::mem::replace(&mut self.started, true) {
             self.page.name_window(tx);
             self.page.show(tx);
+            tx.scroll_into_view(tab_key(self.tabs.shown().id));
             changed = true;
         }
         for doc in self.docs() {
@@ -336,9 +524,110 @@ impl Window {
         if let Some(peek) = &mut self.peek {
             self.page.pages.know(peek.pages.open(), peek.ed.page());
             peek.pages.know(self.page.pages.open(), self.page.ed.page());
+            self.tabs.know(peek.pages.open(), peek.ed.page());
         }
+        self.tabs.know(self.page.pages.open(), self.page.ed.page());
         #[cfg(feature = "probe")]
         crate::probe::report(self);
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use notely_core::{Kind, Pos};
+    use rune::{Env, Runtime};
+
+    use super::*;
+
+    const HOME: PageId = PageId::FIRST;
+    const A: PageId = PageId(1);
+    const B: PageId = PageId(2);
+
+    /// The app, after each of these was done to it.
+    fn after(steps: &[fn(&mut Window, &mut Tx)]) -> Runtime<Window> {
+        let mut app =
+            Runtime::new(Window::new(Tabs::new(Path::to(HOME))), crate::view::view, (900.0, 700.0), Env::default());
+        for step in steps {
+            app.update(step);
+        }
+        app
+    }
+
+    fn write(doc: &mut Doc, text: &str) {
+        doc.ed.set_selection(notely_core::Selection::caret(Pos::default()));
+        doc.ed.insert_text(text);
+    }
+
+    #[test]
+    fn each_tab_has_a_page_a_history_and_a_peek() {
+        let mut app = after(&[
+            |w, tx| w.answer(Pane::Main, Ask::Open(A), tx),
+            |w, tx| w.answer(Pane::Main, Ask::Peek(B), tx),
+            |w, tx| w.new_tab(tx),
+        ]);
+        app.update(|w, tx| {
+            let (first, second) = (w.tabs.all()[0].id, w.tabs.all()[1].id);
+            assert_eq!((w.page.pages.open(), w.peek.is_none()), (HOME, true));
+            assert!(!w.tabs.shown().can_go(false), "the new one has nothing to go back to");
+            w.show_tab(first, tx);
+            assert_eq!(w.page.pages.path, Path::to(HOME).then(A));
+            assert_eq!(w.peek.as_ref().map(|peek| peek.pages.open()), Some(B), "the peek is back");
+            w.step(false, tx);
+            assert_eq!((w.page.pages.open(), w.peek.is_none()), (HOME, true));
+            w.step(true, tx);
+            assert_eq!(w.page.pages.open(), A);
+            w.close_tab(first, tx);
+            assert_eq!((w.tabs.shown().id, w.page.pages.open()), (second, HOME));
+            w.reopen_tab(tx);
+            assert_eq!((w.tabs.shown().id, w.page.pages.open()), (first, A), "it is back");
+            assert!(w.tabs.shown().can_go(false), "with its history");
+            w.answer(Pane::Main, Ask::Peek(B), tx);
+            w.close_tab(first, tx);
+            assert!(w.peek.is_none());
+            w.reopen_tab(tx);
+            assert!(w.peek.is_some(), "and its peek");
+            w.answer(Pane::Main, Ask::Tab(B, true), tx);
+            assert_eq!((w.page.pages.open(), w.tabs.shown().id), (B, 2), "a new one that is shown");
+        });
+    }
+
+    #[test]
+    fn a_page_in_two_tabs_is_one() {
+        let mut app = after(&[
+            |w, tx| w.answer(Pane::Main, Ask::Open(A), tx),
+            |w, _| write(&mut w.page, "one "),
+            // As a tab that is not shown, then as one that is, by another way.
+            |w, tx| w.answer(Pane::Main, Ask::Tab(A, false), tx),
+            |w, tx| w.show_tab(1, tx),
+            |w, _| write(&mut w.page, "two "),
+            |w, tx| w.answer(Pane::Main, Ask::Open(B), tx),
+            |w, tx| w.show_tab(0, tx),
+            |w, _| write(&mut w.page, "three "),
+            |w, tx| w.show_tab(1, tx),
+            |w, tx| w.step(false, tx),
+        ]);
+        app.update(|w, _| {
+            assert_eq!(w.page.ed.blocks()[0].text.as_str(), "three two one ");
+            w.page.ed.undo();
+            w.page.ed.undo();
+            assert_eq!(w.page.ed.blocks()[0].text.as_str(), "one ", "with its undo history");
+            assert_eq!(w.page.ed.blocks()[0].kind, Kind::Paragraph);
+        });
+    }
+
+    #[test]
+    fn the_peek_opens_in_full_behind_the_page_it_is_from() {
+        let mut app = after(&[
+            |w, tx| w.answer(Pane::Main, Ask::Open(A), tx),
+            |w, tx| w.answer(Pane::Main, Ask::Peek(B), tx),
+            |w, tx| w.ask(Ask::FullTab(false), tx),
+        ]);
+        app.update(|w, tx| {
+            assert!(w.peek.is_some() && w.tabs.shown().id == 0, "a new tab changes nothing here");
+            assert_eq!(w.tabs.all()[1].path, Path::to(HOME).then(A).then(B));
+            w.ask(Ask::Full, tx);
+            assert_eq!((w.page.pages.path.clone(), w.peek.is_none()), (Path::to(HOME).then(A).then(B), true));
+        });
     }
 }

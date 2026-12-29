@@ -283,8 +283,8 @@ test(
 
     await altClick('Inside, page', 30);
     await isPeeking('Inside');
-    await app.click('Deepest, page', 30);
-    check('a page in it opens in its place', await isPeeking('Deepest'), await peeked());
+    await altClick('Deepest, page', 30);
+    check('Alt+click on a page in it opens that in its place', await isPeeking('Deepest'), await peeked());
     await app.key('Alt+ArrowLeft');
     check('Alt+Left goes back in it', await isPeeking('Inside'), await peeked());
 
@@ -294,6 +294,16 @@ test(
     check('with what was typed', s.blocks[2].endsWith('more'), s.blocks);
     await page.goBack();
     check('and Back returns', await until(async () => (await app.state()).title === 'Outside'));
+
+    await altClick('Inside, page', 30);
+    await isPeeking('Inside');
+    await app.click('Deepest, page', 30);
+    s = await app.state();
+    check('a click on a page in it opens that in full', s.title === 'Deepest' && s.peek === null, s);
+    const way = (await app.tree()).filter(l => /^link/.test(l)).join();
+    check('which is in both', /Outside.*Inside/.test(way), way);
+    await page.goBack();
+    await until(async () => (await app.state()).title === 'Outside');
 
     await altClick('Inside, page', 30);
     await isPeeking('Inside');
@@ -371,3 +381,75 @@ test(
   },
   { viewport: { width: 420, height: 800 } },
 );
+
+test('browser-tabs', null, async (app, check) => {
+  const { page, context } = app;
+  await app.store(NESTED);
+  /** Does something that opens a tab, and gives the title of its page. */
+  const opened = async act => {
+    const [tab] = await Promise.all([context.waitForEvent('page', { timeout: 5000 }), act()]);
+    await tab.waitForFunction(() => window.__notely, null, { timeout: 20000 });
+    await sleep(300);
+    return tab;
+  };
+  const titleOf = tab => tab.evaluate(() => window.__notely.title);
+  const ctrlClick = async (text, dx) => {
+    await page.keyboard.down('Control');
+    await app.click(text, dx);
+    await page.keyboard.up('Control');
+  };
+
+  /** Goes to another window and back, as far as the page can tell. */
+  const comeBack = async () => {
+    for (const type of ['blur', 'focus']) {
+      await page.evaluate(type => {
+        document.hasFocus = () => type === 'focus';
+        window.dispatchEvent(new Event(type));
+      }, type);
+      await sleep(200);
+    }
+  };
+
+  const tab = await opened(() => ctrlClick('Inside, page', 30));
+  check('Ctrl+click opens a page in a tab', (await titleOf(tab)) === 'Inside' && tab.url().endsWith('#a1'), tab.url());
+  check('and leaves this one as it was', (await app.state()).title === 'Outside');
+
+  // What the other tab changes is here when this one is gone back to.
+  await page.bringToFront();
+  await app.click('Inside, page', 30);
+  await page.goBack();
+  await until(async () => (await app.state()).title === 'Outside');
+  const change = text =>
+    tab.evaluate(([key, text]) => localStorage.setItem(key, text), ['notely:page-a1.notely', text]);
+  await change(NESTED['notely:page-a1.notely'].replace('Inside', 'Changed').replace('inner text', 'other text'));
+  await comeBack();
+  await app.click(', page', 30);
+  let s = await app.state();
+  check('a page changed in another tab is read again', s.title === 'Changed' && s.blocks[0].endsWith('other text'), s);
+
+  await change(NESTED['notely:page-a1.notely'].replace('inner text', 'once more'));
+  await comeBack();
+  s = await app.state();
+  check('also while it is shown', s.title === 'Inside' && s.blocks[0].endsWith('once more'), s);
+  await app.type('X');
+  await app.saved();
+  const saved = await page.evaluate(() => localStorage.getItem('notely:page-a1.notely'));
+  check('and nothing of it is lost by typing on', saved.includes('once more') && saved.includes('X'), saved);
+
+  await page.goBack();
+  await until(async () => (await app.state()).title === 'Outside');
+  await page.keyboard.down('Alt');
+  await app.click('Inside, page', 30);
+  await page.keyboard.up('Alt');
+  await sleep(300);
+  const full = await opened(() => ctrlClick('Open in full page', 10));
+  check('so does Ctrl+click on the button of the peek', (await titleOf(full)) === 'Inside');
+
+  await page.bringToFront();
+  await app.key('Escape');
+  await app.click('Inside, page', 30);
+  await app.key('Alt+ArrowLeft');
+  check('Alt+Left goes back', await until(async () => (await app.state()).title === 'Outside', 3));
+  await app.key('Alt+ArrowRight');
+  check('Alt+Right forward again', await until(async () => (await app.state()).title === 'Inside', 3));
+});

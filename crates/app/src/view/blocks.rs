@@ -2,7 +2,7 @@
 //! of the block that has the caret. See `doc.rs` for why.
 
 use notely_core::{Block, Kind, Numbering, Page, PageId};
-use rune::{Color, Cursor, Cx, El, Link, Span, TextHighlight, col, el, icon, rich, row, text, text_input};
+use rune::{Color, Cursor, Cx, El, Link, Mods, Span, TextHighlight, col, el, icon, rich, row, text, text_input};
 
 use super::code::{CODE_PAD, CODE_RADIUS, code};
 use super::formula::formula;
@@ -441,7 +441,8 @@ fn page_link(s: &Doc, block: u32, page: PageId, pal: &Palette) -> El {
         .radius(4.0)
         .hover_fill(pal.line)
         .cursor(Cursor::Pointer)
-        .on_background_press(s.pane.on(move |s, tx| s.open_page(page, tx.mods().alt)))
+        .on_background_press(s.pane.on(move |s, tx| s.open_page(page, tx.mods())))
+        .on_middle_press(s.pane.on(move |s, tx| s.open_page(page, Mods { cmd: true, ..tx.mods() })))
         .child(row().h(style.line_px()).shrink_by(0.0).center_y().child(page_icon(emoji, 19.0, pal)))
         .child(col().grow(1.0).shrink().min_w(0.0).child(text(title.to_owned()).font(style).color(pal.fg).wrap()))
 }

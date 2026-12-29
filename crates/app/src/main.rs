@@ -14,12 +14,13 @@ mod popups;
 #[cfg(feature = "probe")]
 mod probe;
 mod storage;
+mod tabs;
 mod theme;
 mod ui;
 mod view;
 mod window;
 
-use rune::{App, AppSpec};
+use rune::{App, AppSpec, Titlebar};
 use window::Window;
 
 fn app(init: fn() -> Window) -> App<Window> {
@@ -36,6 +37,8 @@ fn app(init: fn() -> Window) -> App<Window> {
         .on_url_change(Window::address_changed)
         .on_quit(|w, _| w.save())
         .on_close(|w, _| w.save())
+        .on_focus(Window::focus)
+        .titlebar(Titlebar::new(view::BAR).own_frame(true))
         .on_visibility(|w, shown, _| {
             if !shown {
                 w.save();

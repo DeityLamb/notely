@@ -497,6 +497,8 @@ test('clipboard', BASIC, async (app, check) => {
   s = await app.state();
   check('pastes blocks', s.blocks.includes('H2|0|Section') && s.blocks.includes('Bullet|0|two'), s.blocks);
 
+  // Until it is where the pasted blocks have moved it.
+  await sleep(500);
   await app.click('last words', 10, null, { clickCount: 2 });
   await app.key('Control+c');
   text = await app.clipboard();

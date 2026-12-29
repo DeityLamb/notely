@@ -30,6 +30,7 @@ use std::cell::Cell;
 use notely_core::{Block, Editor, Kind, Pos, Selection};
 use rune::{LiveRegion, TextEdit, Tx};
 
+pub use keys::{digit, letter};
 pub use mouse::{Marquee, Moving};
 pub use saver::Saver;
 pub use typing::difference;

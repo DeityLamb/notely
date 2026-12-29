@@ -43,4 +43,6 @@ icons! {
     EXPAND: r#"<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>"#;
     SIDE_PEEK: r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>"#;
     CENTER_PEEK: r#"<rect x="3" y="3" width="18" height="18" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/>"#;
+    BACK: r#"<path d="m15 18-6-6 6-6"/>"#;
+    FORWARD: r#"<path d="m9 18 6-6-6-6"/>"#;
 }

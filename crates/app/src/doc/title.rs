@@ -1,7 +1,7 @@
 //! The page's title, icon and cover, and going to other pages.
 
 use notely_core::{Kind, Page, PageId, Pos, Selection};
-use rune::{Key, KeyEvent, TextEdit, Tx};
+use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
 use super::Doc;
 use crate::popups::LinkUi;
@@ -73,11 +73,21 @@ impl Doc {
     pub fn new_page(&mut self, at: Pos, tx: &mut Tx) {
         let id = PageId(tx.unix_ms() as u64);
         self.edit(tx, |ed| ed.run_slash(at, Kind::Page(id)));
-        self.open_page(id, false);
+        self.ask = Some(Ask::Here(id));
     }
 
-    /// Opens a page, here or, with Alt, beside this one.
-    pub fn open_page(&mut self, id: PageId, alt: bool) {
-        self.ask = Some(if alt { Ask::Peek(id) } else { Ask::Open(id) });
+    /// Opens a page: in full, with Alt over this one, with Ctrl in a tab, and
+    /// with Shift too in one that is shown.
+    pub fn open_page(&mut self, id: PageId, mods: Mods) {
+        self.ask = Some(match mods {
+            Mods { cmd: true, shift, .. } => Ask::Tab(id, shift),
+            Mods { alt: true, .. } => Ask::Peek(id),
+            _ => Ask::Open(id),
+        });
+    }
+
+    /// Goes back to a page this one is in, or with Ctrl opens it in a tab.
+    pub fn go_up(&mut self, id: PageId, mods: Mods) {
+        self.ask = Some(if mods.cmd { Ask::Tab(id, mods.shift) } else { Ask::Here(id) });
     }
 }

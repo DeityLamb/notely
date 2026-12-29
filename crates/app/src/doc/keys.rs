@@ -260,9 +260,10 @@ impl Doc {
                 self.delete_selected(tx);
             }
             Key::Command('a') => self.pick_and_reveal(0, last, tx),
-            Key::Enter if object && !cmd => match self.ed.blocks()[lo].kind {
+            Key::Enter if object => match self.ed.blocks()[lo].kind {
+                Kind::Page(id) => self.open_page(id, ev.mods),
+                _ if cmd => return false,
                 Kind::Math => self.open_math(lo, tx),
-                Kind::Page(id) => self.open_page(id, ev.mods.alt),
                 _ => self.edit(tx, |ed| ed.add_below(lo)),
             },
             Key::Escape | Key::Enter if !cmd => {
@@ -288,6 +289,7 @@ impl Doc {
             }
             Key::Command(_) if matches!(letter(ev, tx), Some('z' | 'y')) => return self.command_key(ev, tx),
             // Commands that work on the blocks of a text selection.
+            Key::Tab if cmd => return false,
             Key::Tab | Key::Up | Key::Down | Key::Command(_) => {
                 let blocks = matches!(ev.key, Key::Command(_)) && !matches!(letter(ev, tx), Some('0'..='9'));
                 if blocks || !(shift || ev.key == Key::Tab) {
@@ -301,7 +303,7 @@ impl Doc {
                 self.pick_and_reveal(anchor, focus, tx);
             }
             // Typing leaves them as they are.
-            Key::Text(_) => {}
+            Key::Text(_) if !ev.mods.alt => {}
             _ => return false,
         }
         true
@@ -309,10 +311,12 @@ impl Doc {
 
     /// Keys that lead to other pages, wherever the keyboard is in this one.
     pub(super) fn page_key(&mut self, ev: &KeyEvent) -> bool {
-        // On a Mac this moves the caret by a word.
-        let goes_back = ev.key == Key::Left && ev.mods.alt && !KeyPlatform::current().mac();
-        if goes_back {
+        // On a Mac these move the caret by a word.
+        let goes = ev.mods.alt && !KeyPlatform::current().mac();
+        if goes && ev.key == Key::Left {
             self.ask = Some(Ask::Back);
+        } else if goes && ev.key == Key::Right {
+            self.ask = Some(Ask::Forward);
         } else if ev.key == Key::Enter && ev.mods.cmd && self.pane == Pane::Peek {
             self.ask = Some(Ask::Full);
         } else {
@@ -322,8 +326,14 @@ impl Doc {
     }
 }
 
+/// The digit on the key pressed, whatever the keyboard's layout and the keys
+/// held with it make of it.
+pub fn digit(tx: &Tx) -> Option<usize> {
+    format!("{:?}", tx.physical_key()?).strip_prefix("Digit")?.parse().ok()
+}
+
 /// The letter or digit of a shortcut, wherever the keyboard's layout has it.
-fn letter(ev: &KeyEvent, tx: &Tx) -> Option<char> {
+pub fn letter(ev: &KeyEvent, tx: &Tx) -> Option<char> {
     let Key::Command(c) = ev.key else { return None };
     let key = tx.physical_key().map(|key| format!("{key:?}")).unwrap_or_default();
     if let Some(digit) = key.strip_prefix("Digit").filter(|_| ev.mods.shift) {

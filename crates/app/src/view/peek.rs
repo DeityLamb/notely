@@ -97,7 +97,8 @@ fn close(w: &mut Window, tx: &mut Tx) {
 
 /// The buttons, and the way within what was peeked at.
 pub fn bar(w: &Window, doc: &Doc, place: &Place, pal: &Palette) -> El {
-    let full = |w: &mut Window, tx: &mut Tx| w.ask(Ask::Full, tx);
+    let full_tab = |w: &mut Window, tx: &mut Tx| w.ask(Ask::FullTab(tx.mods().shift), tx);
+    let full = move |w: &mut Window, tx: &mut Tx| if tx.mods().cmd { full_tab(w, tx) } else { w.ask(Ask::Full, tx) };
     // In the middle, a press around it closes it.
     let close_tool = match place.kind {
         Kind::Half => Some(&CLOSE_SIDE),
@@ -111,7 +112,7 @@ pub fn bar(w: &Window, doc: &Doc, place: &Place, pal: &Palette) -> El {
     // One button, whatever it is for: the keyboard stays on it.
     let switch = (place.kind != Kind::Whole).then(|| tool(other, false, pal, Window::switch_mode).key("peek-mode"));
     let buttons = close_tool.map(|kind| tool(kind, false, pal, close).fade()).into_iter();
-    let buttons = buttons.chain([tool(&FULL, false, pal, full)]).chain(switch);
+    let buttons = buttons.chain([tool(&FULL, false, pal, full).on_middle_press(full_tab)]).chain(switch);
     let taken = 3.0 * TOOL + 24.0;
     row().key("peek-bar").w_full().h(BAR).shrink_by(0.0).px(8.0).gap(2.0).center_y().children(buttons).children(path(
         doc,

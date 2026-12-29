@@ -1,6 +1,7 @@
 //! How the window looks: the page, and the one peeked at over it. Each part of
 //! a page has a file in `view/`.
 
+mod bar;
 mod blocks;
 mod code;
 mod formula;
@@ -9,6 +10,7 @@ mod peek;
 
 use rune::{Color, Cx, El, HelpLook, Side, Transition, col, el, text_input};
 
+pub use bar::{HEIGHT as BAR, tab_key};
 pub use formula::MATH_SIZE;
 
 use crate::doc::Doc;
@@ -44,8 +46,11 @@ pub fn view(w: &Window, cx: &mut Cx<Window>) -> El {
     // What fades says so: text is there at once.
     cx.default_transition(Transition::none());
 
-    let peek = w.peek.as_ref().map(|doc| (doc, peek::place(w.mode, cx.window_size())));
-    let main = editor(&w.page, cx.window_width(), None, cx, pal);
+    let bar = bar::bar(w, cx, pal);
+    let (width, height) = cx.window_size();
+    let height = if bar.is_some() { height - BAR } else { height };
+    let peek = w.peek.as_ref().map(|doc| (doc, peek::place(w.mode, (width, height))));
+    let main = editor(&w.page, width, None, cx, pal);
     // Under another page it is only a picture.
     let main = if peek.as_ref().is_some_and(|(_, place)| place.is_modal()) { main.inert() } else { main };
     let mut root = col()
@@ -69,11 +74,14 @@ pub fn view(w: &Window, cx: &mut Cx<Window>) -> El {
                 tx.live_only();
             }
         })
-        .child(main);
+        .on_button(|w: &mut Window, button, tx| w.mouse_button(button, tx))
+        .children(bar);
+    let mut pages = col().key("pages").w_full().h(height).child(main);
     if let Some((doc, place)) = &peek {
         let page = editor(doc, place.width, Some(peek::bar(w, doc, place, pal)), cx, pal);
-        root = root.children(peek::frame(doc, page, place, pal));
+        pages = pages.children(peek::frame(doc, page, place, pal));
     }
+    root = root.child(pages);
     for doc in std::iter::once(&w.page).chain(&w.peek) {
         root = root.children(over(doc, cx, pal));
     }
@@ -166,21 +174,20 @@ fn held(s: &Doc) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
-    use notely_core::{Editor, Page, PageId, WELCOME, markdown};
+    use notely_core::PageId;
     use rune::{Env, Runtime, Tx};
 
     use super::*;
-    use crate::pages::{Closed, Pages, Path};
-    use crate::window::{Ask, Mode, Pane};
+    use crate::pages::Path;
+    use crate::tabs::Tabs;
+    use crate::window::{Ask, Mode};
 
     /// What Rune finds wrong with the elements it is given, which it only
     /// writes to the terminal otherwise.
     #[test]
     fn rune_has_no_warnings() {
-        let page = Page { title: "Title".into(), icon: "🌵".into(), cover: "ocean".into() };
-        let blocks = markdown::parse(WELCOME);
-        let page = Closed::new(Editor::from_page(page, blocks));
-        let window = Window::new(Doc::new(Pane::Main, Pages::new(Path::to(PageId::FIRST)), page));
+        // A new user's page: it has an icon, a cover and blocks of all kinds.
+        let window = Window::new(Tabs::new(Path::to(PageId::FIRST)));
         let mut app = Runtime::new(window, view, (900.0, 700.0), Env::default());
         app.enable_key_warnings();
         let mut time = 0.0;
@@ -199,5 +206,7 @@ mod tests {
         check(|w, tx| w.ask(Ask::Peek(PageId(1)), tx), "a page over half of it");
         check(|w, _| w.mode = Mode::Center, "a page over its middle");
         check(|w, tx| w.ask(Ask::Close, tx), "the page again");
+        check(|w, tx| (0..3).for_each(|_| w.new_tab(tx)), "some tabs");
+        check(|w, tx| (0..60).for_each(|_| w.new_tab(tx)), "too many of them");
     }
 }

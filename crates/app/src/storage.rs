@@ -6,7 +6,9 @@
 pub const DOCUMENT: &str = "document.notely";
 pub const UNREADABLE: &str = "unreadable.notely";
 
-#[cfg(not(target_arch = "wasm32"))]
+pub use imp::{load, save};
+
+#[cfg(all(not(test), not(target_arch = "wasm32")))]
 mod imp {
     use std::path::PathBuf;
 
@@ -40,7 +42,7 @@ mod imp {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(not(test), target_arch = "wasm32"))]
 mod imp {
     use super::DOCUMENT;
 
@@ -71,4 +73,20 @@ mod imp {
     }
 }
 
-pub use imp::{load, save};
+/// Tests have a storage each, which goes with them.
+#[cfg(test)]
+mod imp {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    thread_local!(static SAVED: RefCell<HashMap<String, String>> = RefCell::default());
+
+    pub fn load(name: &str) -> Option<String> {
+        SAVED.with_borrow(|saved| saved.get(name).cloned())
+    }
+
+    pub fn save(name: &str, data: &str) -> Result<(), String> {
+        SAVED.with_borrow_mut(|saved| saved.insert(name.to_owned(), data.to_owned()));
+        Ok(())
+    }
+}

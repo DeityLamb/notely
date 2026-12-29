@@ -1,6 +1,8 @@
 //! Saving a page by itself, soon after it changed.
 
-use notely_core::store;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use notely_core::{PageId, store};
 use rune::Tx;
 
 use super::{Doc, is_due};
@@ -15,6 +17,8 @@ const SAVE_AT_MOST: f64 = 3.0;
 pub struct Saver {
     /// Document version last written to storage.
     saved: u32,
+    /// What storage has, hashed: another tab of the browser can change it.
+    stored: Option<u64>,
     /// Latest unsaved version and the time it was first seen.
     pending: Option<(u32, f64)>,
     /// When the oldest unsaved change was made.
@@ -24,10 +28,21 @@ pub struct Saver {
 }
 
 impl Saver {
-    /// For a document whose version `saved` is what storage has.
-    pub fn saved(saved: u32) -> Saver {
-        Saver { saved, ..Saver::default() }
+    /// For a document whose version `saved` is what storage has: `stored`.
+    pub fn new(saved: u32, stored: Option<&str>) -> Saver {
+        Saver { saved, stored: stored.map(hash), ..Saver::default() }
     }
+
+    /// Whether storage has something else than was read or written here.
+    pub fn is_outdated(&self, id: PageId) -> bool {
+        storage::load(&pages::name(id)).as_deref().map(hash) != self.stored
+    }
+}
+
+fn hash(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 impl Doc {
@@ -49,12 +64,19 @@ impl Doc {
         }
     }
 
+    /// Whether another tab of the browser saved the page, and nothing was
+    /// changed here meanwhile.
+    pub fn is_outdated(&self) -> bool {
+        self.ed.version() == self.saver.saved && self.saver.is_outdated(self.pages.open())
+    }
+
     /// Writes the document to storage, if it changed.
     pub fn save(&mut self) {
         let version = self.ed.version();
         if version != self.saver.saved {
-            match storage::save(&pages::name(self.pages.open()), &store::save(self.ed.page(), self.ed.blocks())) {
-                Ok(()) => self.saver.saved = version,
+            let text = store::save(self.ed.page(), self.ed.blocks());
+            match storage::save(&pages::name(self.pages.open()), &text) {
+                Ok(()) => (self.saver.saved, self.saver.stored) = (version, Some(hash(&text))),
                 Err(err) => {
                     self.saver.failed = Some(version);
                     crate::log(&format!("notely: could not save: {err}"));

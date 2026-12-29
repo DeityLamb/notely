@@ -65,14 +65,6 @@ pub struct Pages {
 }
 
 impl Pages {
-    /// The page the app starts with: the one its address names, or else the
-    /// first one.
-    pub fn start() -> (Pages, Closed) {
-        let path = find(address());
-        let page = Closed::read(path.page());
-        (Pages::new(path).at_blocks(page.ed.blocks()), page)
-    }
-
     pub fn new(path: Path) -> Pages {
         Pages { path, known: HashMap::new() }
     }
@@ -82,7 +74,8 @@ impl Pages {
         Pages { path, known: self.known.clone() }.at_blocks(blocks)
     }
 
-    fn at_blocks(mut self, blocks: &[Block]) -> Pages {
+    /// With what `blocks` lead to looked up.
+    pub fn at_blocks(mut self, blocks: &[Block]) -> Pages {
         self.learn(blocks);
         self
     }
@@ -105,10 +98,7 @@ impl Pages {
     /// they are known.
     pub fn learn(&mut self, blocks: &[Block]) {
         for id in self.path.pages().chain(links(blocks)).collect::<Vec<_>>() {
-            self.known.entry(id).or_insert_with(|| {
-                let saved = storage::load(&name(id)).unwrap_or_default();
-                store::load_page(&mut saved.lines()).unwrap_or_default()
-            });
+            self.known.entry(id).or_insert_with(|| saved_page(id));
         }
     }
 
@@ -128,20 +118,21 @@ impl Pages {
 }
 
 impl Closed {
-    /// A page that has not been changed since it was saved.
-    pub fn new(ed: Editor) -> Closed {
-        Closed { saver: Saver::saved(ed.version()), ed, scroll: 0.0 }
+    /// A page as it was read from `saved`, if it has been saved.
+    pub fn new(ed: Editor, saved: Option<&str>) -> Closed {
+        Closed { saver: Saver::new(ed.version(), saved), ed, scroll: 0.0 }
     }
 
     pub fn read(id: PageId) -> Closed {
-        let saved = storage::load(&name(id)).filter(|saved| !saved.is_empty());
-        let (page, blocks) = saved.as_deref().and_then(store::load).unwrap_or_else(|| {
-            if let Some(saved) = &saved {
+        let stored = storage::load(&name(id));
+        let saved = stored.as_deref().filter(|saved| !saved.is_empty());
+        let (page, blocks) = saved.and_then(store::load).unwrap_or_else(|| {
+            if let Some(saved) = saved {
                 keep_unreadable(id, saved);
             }
             if id == PageId::FIRST { welcome() } else { Default::default() }
         });
-        Closed::new(Editor::from_page(page, blocks))
+        Closed::new(Editor::from_page(page, blocks), stored.as_deref())
     }
 }
 
@@ -169,6 +160,16 @@ pub fn name(id: PageId) -> String {
         PageId::FIRST => storage::DOCUMENT.to_owned(),
         _ => format!("page-{id}.notely"),
     }
+}
+
+pub fn exists(id: PageId) -> bool {
+    id == PageId::FIRST || storage::load(&name(id)).is_some()
+}
+
+/// The title, icon and cover a page was saved with.
+pub fn saved_page(id: PageId) -> Page {
+    let saved = storage::load(&name(id)).unwrap_or_default();
+    store::load_page(&mut saved.lines()).unwrap_or_default()
 }
 
 /// Keeps a page this version cannot read under another name: the first
@@ -207,20 +208,33 @@ pub fn find(id: PageId) -> Path {
         let blocks = saved.and_then(|saved| store::load(&saved)).unwrap_or_default().1;
         paths.extend(links(&blocks).filter(|&id| seen.insert(id)).map(|id| path.clone().then(id)));
     }
-    if storage::load(&name(id)).is_some() { first.then(id) } else { first }
+    if exists(id) { first.then(id) } else { first }
 }
 
-/// The page the browser's address names, in its part after the `#`.
+/// The way to the page the app starts with: the one the browser's address
+/// names, or else the first one.
 #[cfg(target_arch = "wasm32")]
-fn address() -> PageId {
-    page_in(&rune::web::current_url().unwrap_or_default())
+pub fn start() -> Path {
+    find(page_in(&rune::web::current_url().unwrap_or_default()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn address() -> PageId {
-    PageId::FIRST
+pub fn start() -> Path {
+    Path::to(PageId::FIRST)
 }
 
+/// Has the browser go back or forward.
+#[cfg(target_arch = "wasm32")]
+pub fn browser_step(forward: bool) {
+    if let Some(history) = web_sys::window().and_then(|window| window.history().ok()) {
+        let _ = if forward { history.forward() } else { history.back() };
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn browser_step(_: bool) {}
+
+/// The page an address names, in its part after the `#`.
 pub fn page_in(url: &str) -> PageId {
     url.split_once('#').and_then(|(_, id)| id.parse().ok()).unwrap_or(PageId::FIRST)
 }
