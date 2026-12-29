@@ -12,8 +12,9 @@ use crate::doc::{Copied, Doc, difference};
 use crate::icons;
 use crate::math;
 use crate::theme::{self, Palette, STEP, label};
-use crate::ui::{Fade, Scroll, TOOL, Tool, popup, tool};
+use crate::ui::{Fade, Scroll, TOOL, Tool, close_outside, popup, tool};
 use crate::view::{MATH_SIZE, WIDTH};
+use crate::window::Window;
 
 /// Seconds the pointer rests on a link before its address is shown, and
 /// seconds the address stays once the pointer has left.
@@ -272,8 +273,10 @@ impl Doc {
         // Under the text itself, when that is in the text field.
         if let Some(id) = self.live {
             let range = span.start().offset..span.end().offset;
-            tx.text_range_rects(format!("f{id}"), range, |s: &mut Doc, rects, _| {
-                if let (LinkUi::Edit { rect, .. }, Some(first)) = (&mut s.link, rects.first()) {
+            let pane = self.pane;
+            tx.text_range_rects(format!("f{id}"), range, move |w: &mut Window, rects, _| {
+                let link = pane.doc_mut(w).map(|s| &mut s.link);
+                if let (Some(LinkUi::Edit { rect, .. }), Some(first)) = (link, rects.first()) {
                     *rect = *first;
                 }
             });
@@ -284,7 +287,7 @@ impl Doc {
         let mut input = TextEdit::new(url.as_deref().unwrap_or_default());
         input.set_selection(0, input.text.len());
         self.link = LinkUi::Edit { span, input: Box::new(input), had_link: url.is_some(), rect };
-        tx.focus_when_shown("link-field", false);
+        tx.focus_when_shown(self.key_of("link-field"), false);
     }
 
     /// Links the text of the popup's link to `url`, or to nothing.
@@ -305,6 +308,18 @@ impl Doc {
         }
     }
 
+    fn link_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        match ev.key {
+            Key::Enter => self.apply_link(self.typed_link(), tx),
+            Key::Escape => {
+                self.link = LinkUi::Closed;
+                self.show(tx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     // ---- languages ----
 
     pub fn toggle_languages(&mut self, id: u32, tx: &mut Tx) {
@@ -314,7 +329,7 @@ impl Doc {
         let Some(i) = self.index(id) else { return };
         let active = usize::from(self.ed.blocks()[i].lang);
         self.lang = Some(LangMenu { block: id, query: TextEdit::new(""), active });
-        tx.focus_when_shown("language-field", false);
+        tx.focus_when_shown(self.key_of("language-field"), false);
     }
 
     fn language_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -359,7 +374,7 @@ impl Doc {
         (self.picked, self.menu, self.link, self.lang, self.live) = (None, None, LinkUi::Closed, None, None);
         self.ed.set_selection(Selection::caret(Pos::new(i, self.ed.blocks()[i].text.len())));
         tx.clear_text_selection();
-        tx.focus_when_shown("math-field", false);
+        tx.focus_when_shown(self.key_of("math-field"), false);
         self.set_motion(tx);
     }
 
@@ -410,16 +425,6 @@ impl Doc {
 
 // ---- looks ----
 
-/// Calls `close` for a press outside the popup, other than on what opened it.
-fn close_outside(popup: El, opener: Option<&'static str>, close: fn(&mut Doc)) -> El {
-    popup.on_any_press(move |s: &mut Doc, _, p, tx| {
-        let inside = (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y);
-        if !inside && !opener.is_some_and(|key| tx.is_hovered(key)) {
-            close(s);
-        }
-    })
-}
-
 /// A line of a menu.
 fn option(key: String, active: bool, pal: &Palette) -> El {
     row()
@@ -436,8 +441,9 @@ fn option(key: String, active: bool, pal: &Palette) -> El {
         .cursor(rune::Cursor::Pointer)
 }
 
-pub fn slash_menu(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> Option<El> {
+pub fn slash_menu(s: &Doc, cx: &mut Cx<Window>, pal: &Palette) -> Option<El> {
     let menu = s.menu.as_ref()?;
+    let pane = s.pane;
     let caret = cx.caret(&format!("f{}", s.live?))?;
     let items = menu.items.iter().enumerate().map(|(n, &i)| {
         let (name, hint, ..) = ITEMS[i];
@@ -446,11 +452,15 @@ pub fn slash_menu(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> Option<El> {
             .justify_between()
             .child(text(name).font(label(14.0)).color(pal.fg))
             .child(text(hint).font(label(12.0).mono()).color(pal.muted).a11y_hidden())
-            .on_press(move |s: &mut Doc, tx: &mut Tx| s.choose(i, tx))
+            .on_press(pane.on(move |s, tx| s.choose(i, tx)))
     });
     let list = col().children(items);
-    let menu =
-        popup("slash-menu", pal).role("listbox").label("Block types").w(252.0).keeps_text_selection().child(list);
+    let menu = popup(s.key_of("slash-menu"), pal)
+        .role("listbox")
+        .label("Block types")
+        .w(252.0)
+        .keeps_text_selection()
+        .child(list);
     Some(menu.anchored_rect(caret, Side::Bottom, Align::Start, 6.0))
 }
 
@@ -471,7 +481,7 @@ const APPLY: Tool = Tool::new("Apply", &["Enter"], &icons::TICK);
 const DONE: Tool = Tool::new("Done", &["Enter"], &icons::TICK);
 
 /// The formatting toolbar, over selected text.
-pub fn toolbar(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> Option<El> {
+pub fn toolbar(s: &Doc, cx: &mut Cx<Window>, pal: &Palette) -> Option<El> {
     let busy = s.selecting || s.menu.is_some() || s.picked.is_some() || s.link.is_open() || s.moving.is_some();
     if busy || !s.ed.has_rich_selection() {
         return None;
@@ -485,17 +495,16 @@ pub fn toolbar(s: &Doc, cx: &mut Cx<Doc>, pal: &Palette) -> Option<El> {
     let marks = s.ed.active_marks();
     let mut bar = row().gap(2.0).center_y();
     for (m, tool_) in MARKS {
-        bar = bar.child(tool(&tool_, marks & m != 0, pal, move |s: &mut Doc, tx| {
-            s.edit(tx, |ed: &mut Editor| ed.toggle_mark(m))
-        }));
+        let toggle = s.pane.on(move |s, tx| s.edit(tx, |ed: &mut Editor| ed.toggle_mark(m)));
+        bar = bar.child(tool(&tool_, marks & m != 0, pal, toggle));
     }
     let bar = bar.child(el().w(1.0).h(18.0).mx(4.0).fill(pal.line)).child(crate::colors::button(s, pal)).child(tool(
         &LINK,
         s.ed.link().is_some(),
         pal,
-        |s: &mut Doc, tx| s.edit_link(tx),
+        s.pane.on(Doc::edit_link),
     ));
-    let bar = popup("toolbar", pal).role("toolbar").label("Formatting").keeps_text_selection().child(bar);
+    let bar = popup(s.key_of("toolbar"), pal).role("toolbar").label("Formatting").keeps_text_selection().child(bar);
     Some(bar.anchored_rect(rect, Side::Top, Align::Start, 8.0))
 }
 
@@ -505,6 +514,7 @@ fn globe(pal: &Palette) -> El {
 }
 
 pub fn link_popup(s: &Doc, pal: &Palette) -> Option<El> {
+    let pane = s.pane;
     match &s.link {
         LinkUi::View { url, rect, .. } => {
             let mut shown: String = url.chars().take(48).collect();
@@ -517,64 +527,59 @@ pub fn link_popup(s: &Doc, pal: &Palette) -> Option<El> {
                 .child(globe(pal))
                 .child(text(shown).font(label(12.5)).color(pal.muted).mr(6.0));
             if let Some(url) = openable(url) {
-                bar = bar.child(tool(&OPEN, false, pal, move |_: &mut Doc, tx| drop(tx.open_url(&url))));
+                bar = bar.child(tool(&OPEN, false, pal, move |_, tx| drop(tx.open_url(&url))));
             }
             let copied = matches!(s.copied, Some((Copied::Link, _)));
             let copy = url.clone();
-            bar = bar.child(tool(if copied { &COPIED } else { &COPY }, false, pal, move |s: &mut Doc, tx| {
+            let copy = pane.on(move |s, tx| {
                 tx.copy(copy.to_string());
                 s.copied(Copied::Link, tx);
-            }));
-            bar = bar.child(tool(&EDIT, false, pal, |s: &mut Doc, tx| {
+            });
+            let edit = pane.on(|s, tx| {
                 if let LinkUi::View { span, url, rect, .. } = &s.link {
                     let (span, url, rect) = (*span, url.clone(), *rect);
                     s.open_link_editor(span, Some(url), rect, tx);
                 }
-            }));
-            bar = bar.child(tool(&REMOVE, false, pal, |s: &mut Doc, tx| s.apply_link(None, tx)));
-            let bar = popup("link", pal).role("group").label("Link").keeps_text_selection().child(bar).on_hover_change(
-                |s: &mut Doc, over, tx| {
-                    if let LinkUi::View { leave, .. } = &mut s.link {
+            });
+            bar = bar.child(tool(if copied { &COPIED } else { &COPY }, false, pal, copy));
+            bar = bar.child(tool(&EDIT, false, pal, edit));
+            bar = bar.child(tool(&REMOVE, false, pal, pane.on(|s, tx| s.apply_link(None, tx))));
+            let bar = popup(s.key_of("link"), pal)
+                .role("group")
+                .label("Link")
+                .keeps_text_selection()
+                .child(bar)
+                .on_hover_change(move |w: &mut Window, over, tx| {
+                    if let Some(LinkUi::View { leave, .. }) = pane.doc_mut(w).map(|s| &mut s.link) {
                         *leave = (!over).then_some(tx.clock() + HOVER_HIDE);
                     }
-                },
-            );
+                });
             Some(bar.anchored_rect(*rect, Side::Bottom, Align::Start, 6.0))
         }
         LinkUi::Edit { input, had_link, rect, .. } => {
             let field = text_input(input, label(14.0))
-                .key("link-field")
+                .key(s.key_of("link-field"))
                 .single_line()
                 .label("Link address")
                 .w(240.0)
                 .color(pal.fg)
                 .placeholder("Paste or type a link", pal.faint)
-                .on_edit_opt(|s: &mut Doc| match &mut s.link {
+                .on_edit_opt(pane.text(|s| match &mut s.link {
                     LinkUi::Edit { input, .. } => Some(input),
                     _ => None,
-                })
-                .on_input_key(|s: &mut Doc, ev, tx| {
-                    match ev.key {
-                        Key::Enter => s.apply_link(s.typed_link(), tx),
-                        Key::Escape => {
-                            s.link = LinkUi::Closed;
-                            s.show(tx);
-                        }
-                        _ => return false,
-                    }
-                    true
-                });
+                }))
+                .on_input_key(pane.on_with(Doc::link_key));
             let mut bar = row().gap(2.0).center_y().child(globe(pal)).child(field).child(tool(
                 &APPLY,
                 false,
                 pal,
-                |s: &mut Doc, tx| s.apply_link(s.typed_link(), tx),
+                pane.on(|s, tx| s.apply_link(s.typed_link(), tx)),
             ));
             if *had_link {
-                bar = bar.child(tool(&REMOVE, false, pal, |s: &mut Doc, tx| s.apply_link(None, tx)));
+                bar = bar.child(tool(&REMOVE, false, pal, pane.on(|s, tx| s.apply_link(None, tx))));
             }
-            let bar = popup("link-editor", pal).role("group").label("Edit link").child(bar);
-            let bar = close_outside(bar, None, |s| s.link = LinkUi::Closed);
+            let bar = popup(s.key_of("link-editor"), pal).role("group").label("Edit link").child(bar);
+            let bar = close_outside(bar, None, pane.set(|s| s.link = LinkUi::Closed));
             Some(bar.anchored_rect(*rect, Side::Bottom, Align::Start, 6.0))
         }
         _ => None,
@@ -584,25 +589,26 @@ pub fn link_popup(s: &Doc, pal: &Palette) -> Option<El> {
 /// The languages a code block can be set to: a search field and those that
 /// match it.
 pub fn language_menu(s: &Doc, pal: &Palette) -> Option<El> {
+    let pane = s.pane;
     let menu = s.lang.as_ref()?;
     let current = usize::from(s.ed.blocks()[s.index(menu.block)?].lang);
     let items = menu.items();
     let active = items.get(menu.active).map(|n| format!("language{n}")).unwrap_or_default();
     let field = text_input(&menu.query, label(13.5))
-        .key("language-field")
+        .key(s.key_of("language-field"))
         .single_line()
         .label("Search languages")
         .w_full()
         .color(pal.fg)
         .placeholder("Search", pal.faint)
         .active_descendant(active)
-        .on_edit_opt(|s: &mut Doc| s.lang.as_mut().map(|menu| &mut menu.query))
-        .on_input_change(|s: &mut Doc, _| {
+        .on_edit_opt(pane.text(|s| s.lang.as_mut().map(|menu| &mut menu.query)))
+        .on_input_change(pane.on(|s, _| {
             if let Some(menu) = &mut s.lang {
                 menu.active = 0;
             }
-        })
-        .on_input_key(|s: &mut Doc, ev, tx| s.language_key(ev, tx));
+        }))
+        .on_input_key(pane.on_with(Doc::language_key));
     let mut list = col().key("languages").role("listbox").label("Languages");
     for (k, &n) in items.iter().enumerate() {
         let mut item = option(format!("language{n}"), k == menu.active, pal)
@@ -612,42 +618,50 @@ pub fn language_menu(s: &Doc, pal: &Palette) -> Option<El> {
         if n == current {
             item = item.child(icon(&icons::TICK, 13.0).color(pal.muted));
         }
-        list = list.child(item.on_press(move |s: &mut Doc, tx: &mut Tx| s.set_language(n, tx)));
+        list = list.child(item.on_press(pane.on(move |s, tx| s.set_language(n, tx))));
     }
     if items.is_empty() {
         list = list.child(text("No match").font(label(13.0)).color(pal.muted).px(10.0));
     }
-    let menu = popup("language-menu", pal)
+    let menu = popup(s.key_of("language-menu"), pal)
         .w(178.0)
         .preserve_focus_on_press(true)
         .child(el().w_full().px(8.0).py(5.0).mb(4.0).radius(5.0).border(1.0, pal.line).child(field))
         .child(list.shrink().min_h(0.0).scrolls());
-    let menu = close_outside(menu, Some("language"), |s| s.lang = None);
-    Some(menu.anchored_fit(format!("language{}", s.lang.as_ref()?.block), Side::Bottom, Align::End, 6.0))
+    // The button that opened it closes it itself.
+    let opener = language_key(s.lang.as_ref()?.block);
+    let menu = close_outside(menu, Some(opener.clone()), pane.set(|s| s.lang = None));
+    Some(menu.anchored_fit(opener, Side::Bottom, Align::End, 6.0))
+}
+
+/// The key of a code block's language button.
+pub fn language_key(block: u32) -> String {
+    format!("language{block}")
 }
 
 /// The math editor: the TeX in a field under its block, Done, and what is
 /// wrong with the TeX when it cannot be read.
 pub fn math_editor(s: &Doc, pal: &Palette) -> Option<El> {
+    let pane = s.pane;
     let m = s.math.as_ref()?;
     let indent = f32::from(s.ed.blocks()[s.index(m.block)?].indent) * STEP;
     let error =
         Some(&m.input.text).filter(|tex| !tex.trim().is_empty()).and_then(|tex| math::measure(tex, MATH_SIZE).err());
     let field = text_input(&m.input, theme::style(Kind::Math))
-        .key("math-field")
+        .key(s.key_of("math-field"))
         .label("TeX")
         .w_full()
         .color(pal.fg)
         .placeholder(r"TeX, like e^{i\pi} = -1", pal.faint)
-        .on_edit_opt(|s: &mut Doc| s.math.as_mut().map(|m| &mut m.input))
-        .on_input_change(|s: &mut Doc, tx| s.math_typed(tx))
-        .on_input_key(|s: &mut Doc, ev, tx| s.math_key(ev, tx));
+        .on_edit_opt(pane.text(|s| s.math.as_mut().map(|m| &mut m.input)))
+        .on_input_change(pane.on(Doc::math_typed))
+        .on_input_key(pane.on_with(Doc::math_key));
     let line = row()
         .w_full()
         .gap(2.0)
         .child(col().grow(1.0).shrink().min_w(0.0).px(8.0).py(4.0).child(field))
-        .child(tool(&DONE, false, pal, |s: &mut Doc, tx| s.math_done(tx)));
-    let mut editor = popup("math-editor", pal)
+        .child(tool(&DONE, false, pal, pane.on(Doc::math_done)));
+    let mut editor = popup(s.key_of("math-editor"), pal)
         .role("group")
         .label("Edit equation")
         .w((WIDTH - indent).min(MATH_EDITOR_WIDTH))
@@ -656,6 +670,6 @@ pub fn math_editor(s: &Doc, pal: &Palette) -> Option<El> {
         editor =
             editor.child(text(error).key("math-error").font(label(12.5)).color(pal.code_fg).w_full().px(8.0).pb(4.0));
     }
-    let editor = close_outside(editor, None, |s| s.math = None);
+    let editor = close_outside(editor, None, pane.set(|s| s.math = None));
     Some(editor.fade().anchored(format!("b{}", m.block), Side::Bottom, Align::Start, 2.0))
 }

@@ -1,9 +1,9 @@
 //! Pieces the app's popups and bars are made of.
 
-use rune::{Cursor, Curve, Easing, El, Icon, OverscrollBehavior, ScrollSpec, Transition, Tx, col, el, icon};
+use rune::{Cursor, Curve, Easing, Edge, El, Icon, OverscrollBehavior, ScrollSpec, Transition, Tx, col, el, icon};
 
-use crate::doc::Doc;
-use crate::theme::{FADE, Palette};
+use crate::theme::{FADE, Palette, SLIDE};
+use crate::window::Window;
 
 /// Side of a toolbar button.
 pub const TOOL: f32 = 28.0;
@@ -34,6 +34,21 @@ impl Fade for El {
     }
 }
 
+pub trait Slide {
+    /// Slides in from the right edge, and out over it.
+    fn slide(self) -> Self;
+}
+
+impl Slide for El {
+    fn slide(self) -> El {
+        // Nearly there at once, then settling; and out ever faster.
+        let enter = Curve::tween(SLIDE.0, Easing::ENTER);
+        let exit = Curve::tween(SLIDE.1, Easing::EXIT);
+        // Whole until it is out of sight.
+        self.transition(Transition::move_edge(Edge::Trailing).fade_last(0.01)).transition_motion(enter, exit)
+    }
+}
+
 pub trait Scroll {
     /// Scrolls up and down what does not fit, and stops dead at the ends:
     /// neither does it bounce, nor what is behind it scroll instead.
@@ -47,7 +62,7 @@ impl Scroll for El {
 }
 
 /// A square button with an icon, tinted while `on`.
-pub fn tool(tool: &Tool, on: bool, pal: &Palette, press: impl Fn(&mut Doc, &mut Tx) + 'static) -> El {
+pub fn tool(tool: &Tool, on: bool, pal: &Palette, press: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
     button(tool.name, tool.name, pal, press)
         .size(TOOL, TOOL)
         .fill(pal.accent.alpha(if on { 0.16 } else { 0.0 }))
@@ -65,7 +80,7 @@ pub fn button(
     key: impl Into<String>,
     name: impl Into<String>,
     pal: &Palette,
-    press: impl Fn(&mut Doc, &mut Tx) + 'static,
+    press: impl Fn(&mut Window, &mut Tx) + 'static,
 ) -> El {
     let name = name.into();
     el().key(key.into())
@@ -77,12 +92,22 @@ pub fn button(
         .radius(5.0)
         .hover_fill(pal.line)
         .cursor(Cursor::Pointer)
-        .on_press(move |s: &mut Doc, tx: &mut Tx| press(s, tx))
+        .on_press(move |w: &mut Window, tx: &mut Tx| press(w, tx))
         .help(name)
         .help_above()
 }
 
 /// The plate of a popup: flat, with an outline.
-pub fn popup(key: &'static str, pal: &Palette) -> El {
-    col().key(key).padding(4.0).radius(7.0).fill(pal.bg).border(1.0, pal.line).fade()
+pub fn popup(key: impl Into<String>, pal: &Palette) -> El {
+    col().key(key.into()).padding(4.0).radius(7.0).fill(pal.bg).border(1.0, pal.line).fade()
+}
+
+/// Calls `close` for a press outside the popup, other than on what opened it.
+pub fn close_outside(popup: El, opener: Option<String>, close: impl Fn(&mut Window) + 'static) -> El {
+    popup.on_any_press(move |w: &mut Window, _, p, tx| {
+        let inside = (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y);
+        if !inside && !opener.as_deref().is_some_and(|key| tx.is_hovered(key)) {
+            close(w);
+        }
+    })
 }

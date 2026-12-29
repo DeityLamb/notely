@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use super::Editor;
+use super::{Editor, fresh_id};
 use crate::doc::{Block, Kind, Selection};
 use crate::text::RichText;
 
@@ -182,8 +182,7 @@ impl Editor {
     }
 
     pub(super) fn new_block(&mut self, kind: Kind) -> Block {
-        self.next_id += 1;
         self.clock += 1;
-        Block { id: self.next_id, rev: self.clock, ..Block::new(kind, RichText::new()) }
+        Block { id: fresh_id(), rev: self.clock, ..Block::new(kind, RichText::new()) }
     }
 }

@@ -1,7 +1,8 @@
 //! What the browser tests read (`tests/browser.mjs`): the blocks, and what
-//! is selected, in `window.__notely`.
+//! is selected, in `window.__notely`, and the same of the page peeked at.
 
 use crate::doc::Doc;
+use crate::window::Window;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function report_js(s) { window.__notely = JSON.parse(s); }")]
@@ -9,7 +10,16 @@ extern "C" {
     fn report_js(s: &str);
 }
 
-pub fn report(s: &Doc) {
+pub fn report(window: &Window) {
+    let peek = window.peek.as_ref().map_or_else(|| "null".to_owned(), state);
+    let json = state(&window.page).trim_end_matches('}').to_owned() + &format!(",\"peek\":{peek}}}");
+    #[cfg(target_arch = "wasm32")]
+    report_js(&json);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = json;
+}
+
+fn state(s: &Doc) -> String {
     let blocks: Vec<String> =
         s.ed.blocks().iter().map(|b| format!("{:?}|{}|{}", b.kind, b.indent, b.text.as_str())).collect();
     let sel = s.ed.selection();
@@ -21,16 +31,7 @@ pub fn report(s: &Doc) {
         _ => "none".to_owned(),
     };
     let ends = format!("{}:{} {}:{}", sel.anchor.block, sel.anchor.offset, sel.focus.block, sel.focus.offset);
-    let json = format!(
-        "{{\"blocks\":{},\"mode\":{:?},\"sel\":{ends:?},\"title\":{}}}",
-        list(&blocks),
-        mode,
-        quote(&s.title.text)
-    );
-    #[cfg(target_arch = "wasm32")]
-    report_js(&json);
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = json;
+    format!("{{\"blocks\":{},\"mode\":{mode:?},\"sel\":{ends:?},\"title\":{}}}", list(&blocks), quote(&s.title.text))
 }
 
 fn list(items: &[String]) -> String {

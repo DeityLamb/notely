@@ -17,32 +17,34 @@ mod storage;
 mod theme;
 mod ui;
 mod view;
+mod window;
 
-use doc::Doc;
 use rune::{App, AppSpec};
+use window::Window;
 
-fn app(init: fn() -> Doc) -> App<Doc> {
+fn app(init: fn() -> Window) -> App<Window> {
     let spec = AppSpec {
         min_size: Some((360.0, 240.0)),
         fonts: theme::FONTS,
         families: theme::FAMILIES,
-        poll: Some(Doc::poll),
+        poll: Some(Window::poll),
+        on_key: Some(Window::key),
         ..AppSpec::new("Notely", (900.0, 700.0), init, view::view)
     };
     App::new(spec)
         .app_id("notely")
-        .on_url_change(Doc::address_changed)
-        .on_quit(|s, _| s.save())
-        .on_close(|s, _| s.save())
-        .on_visibility(|s, shown, _| {
+        .on_url_change(Window::address_changed)
+        .on_quit(|w, _| w.save())
+        .on_close(|w, _| w.save())
+        .on_visibility(|w, shown, _| {
             if !shown {
-                s.save();
+                w.save();
             }
         })
 }
 
 fn main() {
-    app(Doc::load).run();
+    app(Window::load).run();
 }
 
 #[cfg(not(target_arch = "wasm32"))]

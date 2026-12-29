@@ -47,15 +47,17 @@ rustup installs them on first use.
   - `store.rs` lossless line format used for saving
 - `crates/app` — the front end, for desktop and browser.
   - `main.rs` start-up
-  - `doc.rs` the app's state: what keys and the mouse do to the document and
-    its selection, and autosave
-  - `view.rs` how the page and its blocks look
+  - `doc.rs` an editor of one page: what it shows of the selection. In `doc/`,
+    what the keys, typing, the mouse and the title do, and saving
+  - `view.rs` how the window looks. In `view/`, the top of a page, its blocks,
+    code, formulas, and the frame of the page peeked at
   - `popups.rs` the slash menu, formatting toolbar, link popup, language list
     and equation editor
   - `colors.rs` the toolbar's colour button and picker
   - `theme.rs` colours, fonts and text styles
-  - `pages.rs` pages within pages: where each is kept, and going from one to
-    another
+  - `window.rs` what the window shows: a page, and the one peeked at over
+    it; and going from page to page
+  - `pages.rs` pages within pages: where each is kept, and the way to it
   - `math.rs` formulas: TeX laid out by RaTeX (KaTeX's layout, in Rust) and
     drawn from the KaTeX fonts' outlines at the size shown. The fonts are in
     `crates/app/math/` (KaTeX, MIT; packed by `tools/katex.py`)
@@ -66,9 +68,11 @@ rustup installs them on first use.
 - `www` — the page that starts the app, and the built `pkg/`.
   - `index.html` the loading screen, `start.js` what loads the app
   - `sw.js` the service worker that keeps the app on the device
-- `tests/browser.mjs` — the browser tests, `tests/harness.mjs` what they use.
+- `tests/browser.mjs` — runs the browser tests, which are in `editing.mjs`,
+  `pages.mjs` and `site.mjs`. `harness.mjs` is the app as the tests use it.
 - `tools/twemoji.py` — builds the emoji list and packs their Twemoji SVGs.
 - `tools/build_info.py` — lists a build's files, for `start.js` and `sw.js`.
+- `tools/lucide.py` — copies the icons of buttons out of Lucide (ISC and MIT).
 - `tools/katex.py` — packs the KaTeX fonts formulas are drawn with.
 
 ## How screen readers can use it
@@ -164,6 +168,13 @@ saved document of its own (`page-<id>.notely`), and is loaded when it is
 opened. Deleting the block of a page leaves that document where it is, so that
 it can be undone. In Markdown a page is a link on a line of its own,
 `[Title](notely:<id>)`.
+
+Alt+click on a page, or Alt+Enter with it selected, opens it over the right
+half of the one it is in, which stays as it is, and both can be edited. The
+buttons in its corner close it (Esc), open it in full (Ctrl+Enter), and choose
+where it is shown: over that half (side peek), over the middle (center peek,
+which a click outside closes), or in full. Side or center is remembered. In a
+narrow window it covers the page.
 
 An equation block holds a formula in TeX (`$$ … $$` in Markdown) and shows
 it typeset, centred; formulas wider than the column are drawn smaller to fit.

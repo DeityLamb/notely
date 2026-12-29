@@ -78,7 +78,8 @@ pub struct Page {
 /// The document is a flat list of blocks; nesting is expressed by `indent`.
 #[derive(Clone, Debug)]
 pub struct Block {
-    /// Stable identity, used by the view to key DOM nodes.
+    /// Stable identity, which no other block has, in any open document. The
+    /// view names what it draws by it.
     pub id: u32,
     /// Bumped on every change, so the view can skip untouched blocks.
     pub rev: u32,

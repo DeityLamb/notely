@@ -1,5 +1,6 @@
-//! The icons of buttons: lines on a 24 unit grid, drawn in the colour of
-//! their element.
+//! The icons of buttons, from Lucide 1.96.0 (ISC, some of them MIT: see
+//! `icons/LICENSE.txt`): lines on a 24 unit grid, drawn in the colour of
+//! their element. Written by `tools/lucide.py`, which lists them.
 
 use rune::Icon;
 
@@ -18,30 +19,29 @@ macro_rules! icons {
 }
 
 icons! {
-    BOLD: r#"<path stroke-width="2.8" d="M6 12h9a4 4 0 0 1 0 8H6V4h8a4 4 0 0 1 0 8"/>"#;
-    ITALIC: r#"<path d="M10 4h9M5 20h9M15 4L9 20"/>"#;
-    UNDERLINE: r#"<path d="M6 4v6a6 6 0 0 0 12 0V4M4 20h16"/>"#;
-    STRIKE: r#"<path d="M16 4H9a3 3 0 0 0-2.8 4M14 12a4 4 0 0 1 0 8H6M4 12h16"/>"#;
-    CODE: r#"<path d="M6 8l-4 4 4 4M18 8l4 4-4 4M14.5 4l-5 16"/>"#;
-    LINK: r#"<path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/>"#;
-    UNLINK: r#"<path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2M12 4v16"/>"#;
-    OPEN: r#"<path d="M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#;
-    COPY: r#"<path d="M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/>"#;
-    PAGE: r#"<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5"/>"#;
-    TICK: r#"<path d="M4 12l5 5L20 6"/>"#;
-    PENCIL: r#"<path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5zM15 5l4 4"/>"#;
-    GLOBE: r#"<path d="M12 2a10 10 0 0 1 0 20 10 10 0 0 1 0-20zM12 2a4.5 10 0 0 1 0 20 4.5 10 0 0 1 0-20zM2 12h20"/>"#;
-    WRAP: r#"<path d="M3 6h18M3 12h15a3 3 0 0 1 0 6h-4M16 16l-2 2 2 2M3 18h7"/>"#;
-    PLUS: r#"<path d="M12 5v14M5 12h14"/>"#;
-    SEARCH: r#"<path d="M11 3a8 8 0 0 1 0 16 8 8 0 0 1 0-16zM21 21l-4.3-4.3"/>"#;
-    SHUFFLE: r#"<path d="M2 18h2a4 4 0 0 0 3.3-1.7l5.4-8.6A4 4 0 0 1 16 6h6M18 2l4 4-4 4M2 6h2a4 4 0 0 1 3 1.4M22 18h-6a4 4 0 0 1-3-1.4M18 14l4 4-4 4"/>"#;
-    CLOCK: r#"<path d="M12 2a10 10 0 0 1 0 20 10 10 0 0 1 0-20zM12 6v6l4 2"/>"#;
-    CHECK_WHITE: r##"<path stroke="#ffffff" stroke-width="3" d="M5 12.5l4.5 4.5L19 7.5"/>"##;
+    BOLD: r#"<path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/>"#;
+    ITALIC: r#"<line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/>"#;
+    UNDERLINE: r#"<path d="M6 4v6a6 6 0 0 0 12 0V4"/><line x1="4" x2="20" y1="20" y2="20"/>"#;
+    STRIKE: r#"<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" x2="20" y1="12" y2="12"/>"#;
+    CODE: r#"<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>"#;
+    LINK: r#"<path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/><path d="m9 15 6-6"/>"#;
+    UNLINK: r#"<path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/><path d="M17 20v2"/><path d="M2 7h2"/><path d="M20 17h2"/><path d="M7 2v2"/>"#;
+    OPEN: r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#;
+    COPY: r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#;
+    TICK: r#"<path d="M20 6 9 17l-5-5"/>"#;
+    PENCIL: r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>"#;
+    GLOBE: r#"<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>"#;
+    WRAP: r#"<path d="m16 16-3 3 3 3"/><path d="M3 12h14.5a1 1 0 0 1 0 7H13"/><path d="M3 19h6"/><path d="M3 5h18"/>"#;
+    PLUS: r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#;
+    GRIP: r#"<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>"#;
+    SEARCH: r#"<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>"#;
+    SHUFFLE: r#"<path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45"/>"#;
+    CLOCK: r#"<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>"#;
+    PAGE: r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>"#;
+    CLOSE: r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#;
+    CLOSE_SIDE: r#"<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>"#;
+    EXPAND: r#"<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>"#;
+    SIDE_PEEK: r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>"#;
+    CENTER_PEEK: r#"<rect x="3" y="3" width="18" height="18" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/>"#;
+    FULL_PAGE: r#"<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>"#;
 }
-
-/// Six dots: the handle a block is dragged by.
-pub static GRIP: Icon = Icon {
-    name: "GRIP",
-    view: 24.0,
-    body: r#"<g fill="currentColor"><circle cx="9" cy="5" r="1.8"/><circle cx="15" cy="5" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="15" cy="12" r="1.8"/><circle cx="9" cy="19" r="1.8"/><circle cx="15" cy="19" r="1.8"/></g>"#,
-};

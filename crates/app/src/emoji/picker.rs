@@ -13,7 +13,8 @@ use crate::icons;
 use crate::popups::Picker;
 use crate::storage;
 use crate::theme::{Palette, label};
-use crate::ui::{Scroll, button, popup};
+use crate::ui::{Scroll, button, close_outside, popup};
+use crate::window::Window;
 
 const COLUMNS: usize = 12;
 const CELL: f32 = 32.0;
@@ -153,7 +154,7 @@ pub fn toggle(s: &mut Doc, tx: &mut Tx) {
     }
     s.emoji.open();
     s.picker = Some(Picker::Icon);
-    tx.focus_when_shown("emoji-filter", false);
+    tx.focus_when_shown(s.key_of("emoji-filter"), false);
 }
 
 fn close(s: &mut Doc, tx: &mut Tx) {
@@ -182,6 +183,7 @@ fn filter_key(s: &mut Doc, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The picker, under the page's icon.
 pub fn show(s: &Doc, pal: &Palette) -> El {
+    let pane = s.pane;
     let picker = &s.emoji;
     let hand = all().iter().find(|e| key(e.text) == HAND).unwrap_or(&all()[0]);
 
@@ -192,9 +194,9 @@ pub fn show(s: &Doc, pal: &Palette) -> El {
                 (s.emoji.tone, s.emoji.choosing_tone) = (tone, false);
                 s.emoji.save();
                 s.emoji.fill();
-                tx.focus_when_shown("emoji-filter", false);
+                tx.focus_when_shown(s.key_of("emoji-filter"), false);
             };
-            button(format!("tone{tone}"), format!("Skin tone {tone}"), pal, set)
+            button(format!("tone{tone}"), format!("Skin tone {tone}"), pal, pane.on(set))
                 .size(TOOLS, TOOLS)
                 .checked(tone == picker.tone)
                 .fill(pal.line.alpha(if tone == picker.tone { 1.0 } else { 0.0 }))
@@ -203,18 +205,18 @@ pub fn show(s: &Doc, pal: &Palette) -> El {
         row().key("tones").grow(1.0).children(tones)
     } else {
         let input = text_input(&picker.filter, label(14.0))
-            .key("emoji-filter")
+            .key(s.key_of("emoji-filter"))
             .single_line()
             .label("Filter emoji")
             .grow(1.0)
             .color(pal.fg)
             .placeholder("Filter…", pal.faint)
-            .on_edit(|s: &mut Doc| &mut s.emoji.filter)
-            .on_input_change(|s: &mut Doc, tx| {
+            .on_edit_opt(pane.text(|s| Some(&mut s.emoji.filter)))
+            .on_input_change(pane.on(|s, tx| {
                 s.emoji.fill();
-                tx.scroll_to_y("emoji-list", 0.0);
-            })
-            .on_input_key(filter_key);
+                tx.scroll_to_y(s.key_of("emoji-list"), 0.0);
+            }))
+            .on_input_key(pane.on_with(filter_key));
         row()
             .key("filter")
             .grow(1.0)
@@ -248,19 +250,19 @@ pub fn show(s: &Doc, pal: &Palette) -> El {
         .center_y()
         .child(field)
         .child(
-            button("random", "Random emoji", pal, random)
+            button("random", "Random emoji", pal, pane.on(random))
                 .size(TOOLS, TOOLS)
                 .border(1.0, pal.line)
                 .child(icon(&icons::SHUFFLE, 16.0).color(pal.muted)),
         )
         .child(
-            button("tone", "Skin tone", pal, |s, _| s.emoji.choosing_tone = !s.emoji.choosing_tone)
+            button("tone", "Skin tone", pal, pane.on(|s, _| s.emoji.choosing_tone = !s.emoji.choosing_tone))
                 .size(TOOLS, TOOLS)
                 .expanded(picker.choosing_tone)
                 .child(draw(hand.in_tone(picker.tone), 22.0)),
         )
         .child(
-            button("remove-icon", "Remove icon", pal, remove)
+            button("remove-icon", "Remove icon", pal, pane.on(remove))
                 .h(TOOLS)
                 .px(10.0)
                 .border(1.0, pal.line)
@@ -275,12 +277,12 @@ pub fn show(s: &Doc, pal: &Palette) -> El {
         .virtual_rows(
             picker.lines.len(),
             CELL,
-            |s: &Doc, i| Cow::Owned(line_key(s, i)),
-            move |s: &Doc, i| line(s, i, &Palette::new(dark)),
+            move |w: &Window, i| Cow::Owned(pane.doc(w).map_or_else(String::new, |s| line_key(s, i))),
+            move |w: &Window, i| pane.doc(w).map_or_else(el, |s| line(s, i, &Palette::new(dark))),
         )
-        .on_visible_rows(|s: &mut Doc, seen| s.emoji.scrolled(seen));
+        .on_visible_rows(move |w: &mut Window, seen| pane.doc_mut(w).is_some_and(|s| s.emoji.scrolled(seen)));
     let list = col()
-        .key("emoji-list")
+        .key(s.key_of("emoji-list"))
         .role("grid")
         .label("Emoji")
         .w_full()
@@ -302,14 +304,14 @@ pub fn show(s: &Doc, pal: &Palette) -> El {
         let go = move |s: &mut Doc, tx: &mut Tx| {
             s.emoji.filter = TextEdit::new("");
             s.emoji.fill();
-            tx.scroll_to_y("emoji-list", s.emoji.top(n));
+            tx.scroll_to_y(s.key_of("emoji-list"), s.emoji.top(n));
         };
         let (title, symbol) = match n {
             0 => ("Recent", icon(&icons::CLOCK, 18.0).color(pal.muted)),
             n => (CATEGORIES[n - 1].title, draw(CATEGORIES[n - 1].symbol, 18.0)),
         };
         let on = !searching && picker.shown == n;
-        button(format!("section{n}"), title, pal, go)
+        button(format!("section{n}"), title, pal, pane.on(go))
             .size(TOOLS, TOOLS)
             .checked(on)
             .fill(pal.line.alpha(if on { 1.0 } else { 0.0 }))
@@ -324,22 +326,21 @@ pub fn show(s: &Doc, pal: &Palette) -> El {
         .border_sides([1.0, 0.0, 0.0, 0.0], pal.line)
         .children(sections);
 
-    popup("emoji-picker", pal)
+    let picker = popup(s.key_of("emoji-picker"), pal)
         .role("dialog")
         .label("Choose an icon")
         .padding(0.0)
         .w(WIDTH)
         .child(tools)
         .child(list)
-        .child(bar)
-        .on_escape(close)
-        .on_any_press(|s: &mut Doc, _, p, tx| {
-            let inside = (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y);
-            if !inside && !tx.is_hovered("icon") {
-                s.picker = None;
-            }
-        })
-        .anchored("icon", Side::Bottom, Align::Start, 6.0)
+        .child(bar);
+    let opener = s.key_of("icon");
+    close_outside(picker, Some(opener.clone()), pane.set(|s| s.picker = None)).on_escape(pane.on(close)).anchored(
+        opener,
+        Side::Bottom,
+        Align::Start,
+        6.0,
+    )
 }
 
 fn line_key(s: &Doc, i: usize) -> String {
@@ -359,7 +360,7 @@ fn line(s: &Doc, i: usize, pal: &Palette) -> El {
             let current = key(&s.ed.page().icon);
             row().role("row").h(CELL).px(PAD).children(cells.iter().enumerate().map(|(n, (emoji, name))| {
                 let (text, on) = (emoji.clone(), key(emoji) == current);
-                button(format!("emoji{i}-{n}"), *name, pal, move |s, tx| pick(s, &text, tx))
+                button(format!("emoji{i}-{n}"), *name, pal, s.pane.on(move |s, tx| pick(s, &text, tx)))
                     .size(CELL, CELL)
                     .fill(pal.line.alpha(if on { 1.0 } else { 0.0 }))
                     .child(draw(emoji, EMOJI))

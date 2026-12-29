@@ -1,16 +1,15 @@
 //! Pages within pages. Each is a document of its own, kept by itself; a page
-//! block in one leads to another. One page is open at a time. This is where
-//! the others are, what they are called, and going from one to another.
+//! block in one leads to another. This is where they are kept, what they are
+//! called, and the way to each. `window.rs` goes from one to another.
 
 use std::collections::{HashMap, HashSet};
 
 use notely_core::{Block, Editor, Kind, Page, PageId, markdown, store};
-use rune::{Key, KeyEvent, KeyPlatform, Tx};
 
-use crate::doc::{Doc, Saver};
+use crate::doc::Saver;
 use crate::storage;
 
-/// A page as it is while another one is open.
+/// A page that is not shown, as it was left.
 pub struct Closed {
     pub ed: Editor,
     pub saver: Saver,
@@ -18,42 +17,78 @@ pub struct Closed {
     pub scroll: f32,
 }
 
-#[derive(Default)]
+/// The way to a page: the pages it is in, from the first one on, or from the
+/// one that was peeked at.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Path {
+    above: Vec<PageId>,
+    page: PageId,
+}
+
+impl Path {
+    /// To a page that is in no other.
+    pub fn to(page: PageId) -> Path {
+        Path { above: Vec::new(), page }
+    }
+
+    pub fn page(&self) -> PageId {
+        self.page
+    }
+
+    pub fn above(&self) -> &[PageId] {
+        &self.above
+    }
+
+    /// On to a page that this one leads to, or back to one it is in.
+    pub fn then(mut self, page: PageId) -> Path {
+        match self.above.iter().position(|&above| above == page) {
+            Some(n) => self.above.truncate(n),
+            None if page != self.page => self.above.push(self.page),
+            None => {}
+        }
+        Path { page, ..self }
+    }
+
+    /// Every page on the way, and the page itself.
+    pub fn pages(&self) -> impl Iterator<Item = PageId> {
+        self.above.iter().copied().chain([self.page])
+    }
+}
+
+/// What an open page knows of the others.
 pub struct Pages {
-    /// The way to the open page from the first one, both included.
-    path: Vec<PageId>,
-    /// Titles and icons of the pages on the path and in the open page.
+    /// The way to the open page.
+    pub path: Path,
+    /// Titles and icons of the pages on the way and of those the open one
+    /// leads to.
     known: HashMap<PageId, Page>,
-    /// The pages that were open before, with their undo history.
-    closed: HashMap<PageId, Closed>,
 }
 
 impl Pages {
-    /// Only the page the app starts with: the one its address names, or else
-    /// the first one.
+    /// The page the app starts with: the one its address names, or else the
+    /// first one.
     pub fn start() -> (Pages, Closed) {
         let path = find(address());
-        let page = Closed::read(path[path.len() - 1]);
-        let mut pages = Pages { path, ..Pages::default() };
-        pages.learn(page.ed.blocks());
-        (pages, page)
+        let page = Closed::read(path.page());
+        (Pages::new(path).at_blocks(page.ed.blocks()), page)
     }
 
-    /// A page of its own, for tests: nothing is read from storage.
-    #[cfg(test)]
-    pub fn only(page: Page, blocks: Vec<Block>) -> (Pages, Closed) {
-        let ed = Editor::from_page(page, blocks);
-        let pages = Pages { path: vec![PageId::FIRST], ..Pages::default() };
-        (pages, Closed { saver: Saver::saved(ed.version()), ed, scroll: 0.0 })
+    pub fn new(path: Path) -> Pages {
+        Pages { path, known: HashMap::new() }
+    }
+
+    /// The same for the page `path` leads to, which has `blocks`.
+    pub fn at(&self, path: Path, blocks: &[Block]) -> Pages {
+        Pages { path, known: self.known.clone() }.at_blocks(blocks)
+    }
+
+    fn at_blocks(mut self, blocks: &[Block]) -> Pages {
+        self.learn(blocks);
+        self
     }
 
     pub fn open(&self) -> PageId {
-        self.path[self.path.len() - 1]
-    }
-
-    /// The pages the open one is in, from the first one on.
-    pub fn above(&self) -> &[PageId] {
-        &self.path[..self.path.len() - 1]
+        self.path.page()
     }
 
     /// The title and icon of a page on the path or in the open one.
@@ -69,11 +104,18 @@ impl Pages {
     /// Looks up the pages on the path and those that `blocks` lead to, unless
     /// they are known.
     pub fn learn(&mut self, blocks: &[Block]) {
-        for id in self.path.iter().copied().chain(links(blocks)) {
+        for id in self.path.pages().chain(links(blocks)).collect::<Vec<_>>() {
             self.known.entry(id).or_insert_with(|| {
                 let saved = storage::load(&name(id)).unwrap_or_default();
                 store::load_page(&mut saved.lines()).unwrap_or_default()
             });
+        }
+    }
+
+    /// A page now has this title and icon.
+    pub fn know(&mut self, id: PageId, page: &Page) {
+        if self.known.get(&id) != Some(page) {
+            self.known.insert(id, page.clone());
         }
     }
 
@@ -86,16 +128,20 @@ impl Pages {
 }
 
 impl Closed {
-    fn read(id: PageId) -> Closed {
+    /// A page that has not been changed since it was saved.
+    pub fn new(ed: Editor) -> Closed {
+        Closed { saver: Saver::saved(ed.version()), ed, scroll: 0.0 }
+    }
+
+    pub fn read(id: PageId) -> Closed {
         let saved = storage::load(&name(id)).filter(|saved| !saved.is_empty());
         let (page, blocks) = saved.as_deref().and_then(store::load).unwrap_or_else(|| {
             if let Some(saved) = &saved {
                 keep_unreadable(id, saved);
             }
-            if id == PageId::FIRST { crate::doc::welcome() } else { Default::default() }
+            if id == PageId::FIRST { welcome() } else { Default::default() }
         });
-        let ed = Editor::from_page(page, blocks);
-        Closed { saver: Saver::saved(ed.version()), ed, scroll: 0.0 }
+        Closed::new(Editor::from_page(page, blocks))
     }
 }
 
@@ -104,6 +150,17 @@ const UNTITLED: &str = "Untitled";
 pub fn shown_title(page: &Page) -> &str {
     let title = page.title.trim();
     if title.is_empty() { UNTITLED } else { title }
+}
+
+/// The document a new user starts with: its heading becomes the page's
+/// title, under an icon and a cover.
+fn welcome() -> (Page, Vec<Block>) {
+    let mut blocks = markdown::parse(notely_core::WELCOME);
+    let mut page = Page { icon: "👋".into(), cover: "lavender".into(), ..Page::default() };
+    if blocks.first().is_some_and(|b| b.kind == Kind::H1) {
+        page.title = blocks.remove(0).text.as_str().to_owned();
+    }
+    (page, blocks)
 }
 
 /// What a page is saved under.
@@ -138,22 +195,19 @@ fn links(blocks: &[Block]) -> impl Iterator<Item = PageId> {
 
 /// The way to a page from the first one, through the saved pages. One that
 /// no page leads to any more is taken to be in the first one.
-fn find(id: PageId) -> Vec<PageId> {
+pub fn find(id: PageId) -> Path {
+    let first = Path::to(PageId::FIRST);
     let mut seen = HashSet::from([PageId::FIRST]);
-    let mut paths = vec![vec![PageId::FIRST]];
+    let mut paths = vec![first.clone()];
     while let Some(path) = paths.pop() {
-        let last = path[path.len() - 1];
-        if last == id {
+        if path.page() == id {
             return path;
         }
-        let blocks = storage::load(&name(last)).and_then(|saved| store::load(&saved)).unwrap_or_default().1;
-        let deeper = links(&blocks).filter(|&id| seen.insert(id));
-        paths.extend(deeper.map(|id| [path.as_slice(), &[id]].concat()));
+        let saved = storage::load(&name(path.page()));
+        let blocks = saved.and_then(|saved| store::load(&saved)).unwrap_or_default().1;
+        paths.extend(links(&blocks).filter(|&id| seen.insert(id)).map(|id| path.clone().then(id)));
     }
-    match storage::load(&name(id)) {
-        Some(_) => vec![PageId::FIRST, id],
-        None => vec![PageId::FIRST],
-    }
+    if storage::load(&name(id)).is_some() { first.then(id) } else { first }
 }
 
 /// The page the browser's address names, in its part after the `#`.
@@ -167,87 +221,33 @@ fn address() -> PageId {
     PageId::FIRST
 }
 
-fn page_in(url: &str) -> PageId {
+pub fn page_in(url: &str) -> PageId {
     url.split_once('#').and_then(|(_, id)| id.parse().ok()).unwrap_or(PageId::FIRST)
 }
 
-impl Doc {
-    /// Makes a page in place of the text from `at` to the caret, and opens it.
-    pub fn new_page(&mut self, at: notely_core::Pos, tx: &mut Tx) {
-        let id = PageId(tx.unix_ms() as u64);
-        self.edit(tx, |ed| ed.run_slash(at, Kind::Page(id)));
-        self.open_page(id, tx);
+/// The address of a page, from that of the app.
+pub fn address_of(id: PageId) -> String {
+    if id == PageId::FIRST { "./".to_owned() } else { format!("#{id}") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_goes_on_and_back() {
+        let [a, b, c] = [1, 2, 3].map(PageId);
+        let path = Path::to(a).then(b).then(c);
+        assert_eq!((path.above(), path.page()), (&[a, b][..], c));
+        assert_eq!(path.clone().then(c), path, "a page can lead to itself");
+        assert_eq!(path.then(b), Path::to(a).then(b));
+        assert_eq!(Path::to(a).then(b).then(a), Path::to(a));
     }
 
-    /// Opens a page that the open one leads to, or that it is in.
-    pub fn open_page(&mut self, id: PageId, tx: &mut Tx) {
-        let mut path = self.pages.path.clone();
-        match path.iter().position(|&above| above == id) {
-            Some(n) => path.truncate(n + 1),
-            None => path.push(id),
-        }
-        let address = if id == PageId::FIRST { "./".to_owned() } else { format!("#{id}") };
-        if let Err(err) = tx.push_url(&address) {
-            crate::log(&format!("notely: could not change the address: {err}"));
-        }
-        self.switch(path, tx);
-    }
-
-    /// The browser went back or forward, or its address was edited.
-    pub fn address_changed(&mut self, url: &str, tx: &mut Tx) {
-        // The search goes through what is saved.
-        self.save();
-        let path = find(page_in(url));
-        if path.last() != self.pages.path.last() {
-            self.switch(path, tx);
-        }
-    }
-
-    /// Alt+Left goes back, as in a browser: on desktop, to the page above.
-    /// Not on a Mac, where it moves the caret by a word.
-    pub fn back_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if ev.key != Key::Left || !ev.mods.alt || KeyPlatform::current().mac() {
-            return false;
-        }
-        if cfg!(target_arch = "wasm32") {
-            tx.history_back();
-        } else if let Some(&above) = self.pages.above().last() {
-            self.open_page(above, tx);
-        }
-        true
-    }
-
-    fn switch(&mut self, path: Vec<PageId>, tx: &mut Tx) {
-        self.save();
-        let mut pages = std::mem::take(&mut self.pages);
-        let left = pages.open();
-        pages.known.insert(left, self.ed.page().clone());
-        pages.path = path;
-        let page = pages.closed.remove(&pages.open()).unwrap_or_else(|| Closed::read(pages.open()));
-        pages.learn(page.ed.blocks());
-
-        let scroll = page.scroll;
-        let old = std::mem::replace(self, Doc::new(pages, page));
-        self.keep_window(&old);
-        self.emoji = old.emoji;
-        self.colors = old.colors;
-        self.pages.closed.insert(left, Closed { ed: old.ed, saver: old.saver, scroll: old.scroll });
-
-        self.name_window(tx);
-        let page = self.ed.page();
-        let is_new = page.title.is_empty() && self.ed.blocks().iter().all(|b| b.text.is_empty() && b.kind.has_text());
-        if is_new {
-            self.focus_title(tx)
-        } else {
-            self.show(tx)
-        }
-        tx.scroll_to_y("scroll", scroll);
-        tx.instant();
-    }
-
-    /// Names the window, or the browser's tab, after the page.
-    pub fn name_window(&self, tx: &mut Tx) {
-        let title = self.ed.page().title.trim();
-        tx.set_title(if title.is_empty() { "Notely".to_owned() } else { format!("{title} – Notely") });
+    #[test]
+    fn new_users_get_the_welcome_page() {
+        let (page, blocks) = welcome();
+        assert_eq!(page.title, "Welcome to Notely");
+        assert!(blocks.iter().any(|b| b.kind == Kind::Math) && blocks.iter().any(|b| b.kind == Kind::Todo));
     }
 }

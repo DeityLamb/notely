@@ -20,10 +20,17 @@ mod shortcuts;
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::doc::{Block, Kind, Page, Pos, Selection};
 use crate::text::{Attrs, RichText, mark};
 use history::{Edit, Group};
+
+/// An id no block has had, in any editor.
+fn fresh_id() -> u32 {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 pub struct Editor {
     page: Page,
@@ -31,7 +38,6 @@ pub struct Editor {
     sel: Selection,
     /// Formatting toggled at a caret, applied to the next typed text there.
     pending: Option<(Pos, Attrs)>,
-    next_id: u32,
     clock: u32,
     undo: Vec<Group>,
     redo: Vec<Group>,
@@ -55,19 +61,16 @@ impl Editor {
         if blocks.is_empty() {
             blocks.push(Block::new(Kind::Paragraph, RichText::new()));
         }
-        let mut id = 0;
-        for b in &mut blocks {
-            id += 1;
-            b.id = id;
-            b.rev = id;
+        let clock = blocks.len() as u32;
+        for (rev, b) in (1..).zip(&mut blocks) {
+            (b.id, b.rev) = (fresh_id(), rev);
         }
         Editor {
             page,
             blocks,
             sel: Selection::default(),
             pending: None,
-            next_id: id,
-            clock: id,
+            clock,
             undo: Vec::new(),
             redo: Vec::new(),
             last: None,

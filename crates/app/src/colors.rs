@@ -8,7 +8,8 @@ use rune::{Align, El, HasPopup, Side, Tx, col, el, row, text};
 use crate::doc::Doc;
 use crate::storage;
 use crate::theme::{Palette, label};
-use crate::ui::{TOOL, button as press, popup};
+use crate::ui::{TOOL, button as press, close_outside, popup};
+use crate::window::Pane;
 
 const COLUMNS: usize = 5;
 const CELL: f32 = 32.0;
@@ -105,7 +106,7 @@ pub fn button(s: &Doc, pal: &Palette) -> El {
         .items_center()
         .child(text("A").font(label(14.0).lh(15.0)).color(ink).a11y_hidden())
         .child(el().w(14.0).h(2.0).radius(1.0).fill(ink));
-    press("color-button", "Color", pal, |s, _| s.colors.toggle())
+    press(s.key_of("color-button"), "Color", pal, s.pane.on(|s, _| s.colors.toggle()))
         .size(TOOL, TOOL)
         .has_popup(HasPopup::Dialog)
         .expanded(s.colors.open)
@@ -118,7 +119,8 @@ pub fn picker(s: &Doc, pal: &Palette) -> El {
     let texts: Vec<Choice> = (0..COLORS.len() as u8).map(Choice::Text).collect();
     let backgrounds: Vec<Choice> = (0..COLORS.len() as u8).map(Choice::Background).collect();
     let sections = [("Recently used", &s.colors.recent), ("Text color", &texts), ("Background color", &backgrounds)];
-    let mut list = popup("color-picker", pal).role("dialog").label("Color").px(10.0).pb(8.0).keeps_text_selection();
+    let mut list =
+        popup(s.key_of("color-picker"), pal).role("dialog").label("Color").px(10.0).pb(8.0).keeps_text_selection();
     for (n, (title, choices)) in sections.into_iter().enumerate().filter(|(_, (_, choices))| !choices.is_empty()) {
         list = list.child(text(title).font(label(12.5)).color(pal.muted).pl(4.0).pt(8.0).pb(4.0));
         for (k, line) in choices.chunks(COLUMNS).enumerate() {
@@ -127,24 +129,24 @@ pub fn picker(s: &Doc, pal: &Palette) -> El {
                     Choice::Text(c) => current.0 == Some(c),
                     Choice::Background(c) => current.1 == Some(c),
                 };
-                swatch(format!("color{n}-{}", choice.save()), choice, on, pal)
+                swatch(s.pane, format!("color{n}-{}", choice.save()), choice, on, pal)
             });
             list = list.child(row().key(format!("colors{n}-{k}")).children(cells));
         }
     }
-    list.on_escape(|s: &mut Doc, _| s.colors.open = false)
-        .on_any_press(|s: &mut Doc, _, p, tx| {
-            let inside = (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y);
-            if !inside && !tx.is_hovered("color-button") {
-                s.colors.open = false;
-            }
-        })
-        .anchored("color-button", Side::Bottom, Align::Start, 12.0)
+    let (pane, opener) = (s.pane, s.key_of("color-button"));
+    let close = |s: &mut Doc| s.colors.open = false;
+    close_outside(list, Some(opener.clone()), pane.set(close)).on_escape(pane.on(move |s, _| close(s))).anchored(
+        opener,
+        Side::Bottom,
+        Align::Start,
+        12.0,
+    )
 }
 
 /// One colour of the picker: an "A" in a text colour, or a square filled
 /// with a background; `on` marks the selection's own.
-fn swatch(key: String, choice: Choice, on: bool, pal: &Palette) -> El {
+fn swatch(pane: Pane, key: String, choice: Choice, on: bool, pal: &Palette) -> El {
     let (width, ring) = if on { (1.5, pal.accent) } else { (1.0, pal.line) };
     let square = el().size(SWATCH, SWATCH).radius(5.0).center().border(width, ring);
     let square = match choice {
@@ -155,5 +157,8 @@ fn swatch(key: String, choice: Choice, on: bool, pal: &Palette) -> El {
         Choice::Background(0) => square.fill(pal.bg),
         Choice::Background(c) => square.fill(pal.back[usize::from(c)]),
     };
-    press(key, choice.name(), pal, move |s, tx| choose(s, choice, tx)).size(CELL, CELL).checked(on).child(square)
+    press(key, choice.name(), pal, pane.on(move |s, tx| choose(s, choice, tx)))
+        .size(CELL, CELL)
+        .checked(on)
+        .child(square)
 }

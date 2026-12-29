@@ -202,6 +202,18 @@ export class App {
     }, text);
   }
 
+  /** Starts again with these saved, by their names in the storage. */
+  async store(items) {
+    await this.page.evaluate(items => {
+      localStorage.clear();
+      for (const [name, value] of Object.entries(items)) localStorage.setItem(name, value);
+      // What the app has open is not saved over them.
+      Storage.prototype.setItem = () => {};
+    }, items);
+    await this.page.reload();
+    await this.started();
+  }
+
   // ---- what it shows ----
 
   /** The blocks and the selection, as crates/app/src/probe.rs reports them. */
@@ -248,10 +260,10 @@ export class App {
   }
 
   /**
-   * The colours a point of the page has while something is done, one for each
+   * The colours some points of the page have while something is done, for each
    * frame the browser draws.
    */
-  async watch([x, y], act) {
+  async watch(points, act) {
     const frames = [];
     const keep = ({ data, sessionId }) => {
       frames.push(data);
@@ -268,17 +280,20 @@ export class App {
     // The browser itself reads the pictures, in a tab of its own.
     const reader = await this.context.newPage();
     const colours = await reader.evaluate(
-      async ({ frames, x, y }) => {
+      async ({ frames, points }) => {
         const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
         const colours = [];
         for (const frame of frames) {
           const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${frame}`)).blob());
-          context.drawImage(picture, -Math.round(x), -Math.round(y));
-          colours.push(context.getImageData(0, 0, 1, 1).data.join());
+          const ofFrame = points.map(([x, y]) => {
+            context.drawImage(picture, -Math.round(x), -Math.round(y));
+            return context.getImageData(0, 0, 1, 1).data.join();
+          });
+          colours.push(ofFrame);
         }
         return colours;
       },
-      { frames, x, y },
+      { frames, points },
     );
     await reader.close();
     return colours;
