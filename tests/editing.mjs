@@ -380,6 +380,49 @@ test('handles', BASIC, async (app, check) => {
   check('Escape cancels a drag', after.blocks.join() === s.blocks.join(), after.blocks);
 });
 
+test('grabbing', BASIC, async (app, check) => {
+  /** Selects blocks 1 to 3 with a box drawn beside them. */
+  const box = async () => {
+    const [x, y] = await app.at('alpha bravo', -30);
+    const [, y2] = await app.at('uno');
+    await app.drag([x - 60, y - 4], [x + 80, y2]);
+  };
+  const before = (await app.state()).blocks;
+  await box();
+  await app.click('alpha bravo', 40);
+  let s = await app.state();
+  check('a click on selected blocks goes into the text', s.mode === 'text' && s.sel.startsWith('1:'), s);
+
+  await app.click('start here');
+  await box();
+  const [x, y] = await app.at('alpha bravo', 60);
+  const [, end] = await app.at('last words', 0);
+  await app.drag([x, y], [x + 30, end + 30], 'blocks');
+  s = await app.state();
+  const moved = [before[0], ...before.slice(4), ...before.slice(1, 4)];
+  check('any of them moves them all', s.blocks.join() === moved.join() && s.mode === 'blocks 5 7', s);
+
+  // Text selected in several blocks is grabbed too.
+  await sleep(1200);
+  await app.click('start here');
+  const from = await app.at('alpha bravo', 30);
+  const to = await app.at('uno', 10);
+  await app.drag(from, to);
+  check('text is selected in several', (await app.state()).mode === 'across', await app.state());
+  const [tx, ty] = await app.at('Title', 60);
+  await app.drag(await app.at('alpha bravo', 50), [tx, ty - 20], 'text');
+  s = await app.state();
+  check('and they are moved by it', s.blocks[0] === before[1] && s.mode.startsWith('blocks 0'), s);
+
+  await app.key('Control+a', 'Control+a');
+  await app.page.mouse.move(...(await app.at('alpha bravo', 50)));
+  await app.page.mouse.down();
+  await app.page.mouse.move(x, y + 90, { steps: 4 });
+  await app.key('Escape');
+  await app.page.mouse.up();
+  check('Escape cancels it', (await app.state()).blocks.join() === s.blocks.join(), await app.state());
+});
+
 test('fades', BASIC, async (app, check) => {
   const { mouse } = app.page;
   const [x, y] = await app.at('alpha bravo', 0);

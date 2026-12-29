@@ -2,14 +2,16 @@
 //! of the block that has the caret. See `doc.rs` for why.
 
 use notely_core::{Block, Kind, Numbering, Page, PageId};
-use rune::{Color, Cursor, Cx, El, Link, Mods, Span, TextHighlight, col, el, icon, rich, row, text, text_input};
+use rune::{Color, Cursor, Cx, El, Link, Mods, Span, TextHighlight, Tx, col, el, icon, rich, row, text, text_input};
 
-use super::code::{CODE_PAD, CODE_RADIUS, code};
+use super::code::{CODE_PAD, code};
+use super::drags::drop_bar;
 use super::formula::formula;
 use super::head::page_icon;
 use super::{MARGIN, WIDTH};
 use crate::doc::{Copied, Doc};
 use crate::icons;
+use crate::moves::{Dragged, From};
 use crate::popups::{LinkUi, openable};
 use crate::theme::{self, BODY, Palette, STEP};
 use crate::ui::Fade;
@@ -39,6 +41,16 @@ fn spacing(kind: Kind, first: bool) -> (f32, f32) {
         _ => below,
     };
     (above + 4.0, below + 4.0)
+}
+
+/// The level of a heading, or 0 for other blocks.
+fn level(kind: Kind) -> u32 {
+    match kind {
+        Kind::H1 => 1,
+        Kind::H2 => 2,
+        Kind::H3 => 3,
+        _ => 0,
+    }
 }
 
 /// What an empty block with the caret says it is.
@@ -80,35 +92,37 @@ pub fn document(s: &Doc, width: f32, cx: &mut Cx<Window>, pal: &Palette) -> El {
     // A formula has to know how wide the column is.
     let width = (width - 2.0 * MARGIN).clamp(120.0, WIDTH);
     let mut column = col().key("column").w_full().max_w(WIDTH + 2.0 * MARGIN);
+    let touch = cx.hover_none();
     let mut numbering = Numbering::default();
     let mut list: Option<El> = None;
     let linking = matches!(s.link, LinkUi::Edit { .. });
-    let across = s.across().map_or(0..0, |sel| sel.start().block..sel.end().block + 1);
+    let selected = s.selected_blocks();
     for (i, b) in blocks.iter().enumerate() {
         let number = numbering.number(b);
         // A block looks the same until something here changes. The one with the
         // caret is drawn anew every time: its field changes on its own. A
         // cached block goes by the cache's key, so that is its row's.
         let id = b.id;
-        let build = || block(s, i, number, width, scale, pal);
+        let build = || block(s, i, number, width, scale, touch, pal);
         let el = if s.live == Some(id) || linking {
             build()
         } else {
             let on = |what: Option<u32>| what == Some(id);
             let drag = s.moving.as_ref().map(|m| (m.blocks.contains(&i), m.to == i, m.blocks.clone().contains(&m.to)));
+            let carry = s.carry.map(|(page, to)| (b.kind == Kind::Page(page), to == Some(i)));
             let open = (
                 on(s.lang.as_ref().map(|m| m.block)),
                 on(s.math.as_ref().map(|m| m.block)),
                 s.copied.is_some_and(|(c, _)| c == Copied::Code(id)),
             );
             let math = (b.kind == Kind::Math).then(|| (s.shown_tex(i), width.to_bits(), scale.to_bits()));
-            let picked = s.picked.is_some_and(|(a, z)| (a.min(z)..=a.max(z)).contains(&i));
+            let selected = selected.contains(&i).then_some((selected.len() > 1, s.picked.is_some()));
             // A page can go from one pane to the other.
             let page = (pane, linked_page(s, b).cloned());
             let hot = on(s.hot).then_some((s.typing, s.shown_menu().is_some(), s.selecting));
             rune::memo(
                 format!("w{id}"),
-                (b.rev, i == 0, number, pal.dark, picked, across.contains(&i), hot, (drag, open, math, page)),
+                (b.rev, i == 0, number, pal.dark, selected, hot, (drag, carry, open, math, page, touch)),
                 build,
             )
         };
@@ -120,8 +134,10 @@ pub fn document(s: &Doc, width: f32, cx: &mut Cx<Window>, pal: &Palette) -> El {
         }
     }
     column = column.children(list);
-    if s.moving.as_ref().is_some_and(|m| m.to == blocks.len() && m.blocks.end != m.to) {
-        column = column.child(el().h(0.0).w_full().child(drop_bar(pal)));
+    let carried_to = s.carry.and_then(|(_, to)| to);
+    let to_end = s.moving.as_ref().is_some_and(|m| m.to == blocks.len() && m.blocks.end != m.to);
+    if to_end || carried_to == Some(blocks.len()) {
+        column = column.child(el().h(0.0).w_full().child(drop_bar(MARGIN, 0.0, pal)));
     }
     col()
         .key(s.key_of("doc"))
@@ -152,17 +168,11 @@ pub fn document(s: &Doc, width: f32, cx: &mut Cx<Window>, pal: &Palette) -> El {
         .child(column)
 }
 
-/// Where dragged blocks would land.
-fn drop_bar(pal: &Palette) -> El {
-    el().pin(Some(MARGIN), Some(-1.5), Some(MARGIN), None).h(3.0).radius(1.5).fill(pal.accent.alpha(0.6)).inert()
-}
-
-fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) -> El {
+fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, touch: bool, pal: &Palette) -> El {
     let pane = s.pane;
     let b = &s.ed.blocks()[i];
     let id = b.id;
     let indent = f32::from(b.indent) * STEP;
-    let (above, below) = spacing(b.kind, i == 0);
     let line = theme::style(b.kind).line_px();
 
     let body = match b.kind {
@@ -171,55 +181,44 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) 
             .grow(1.0)
             .h(BODY)
             .center_y()
-            .child(el().key(format!("d{id}")).role("separator").w_full().h(1.0).fill(pal.line)),
+            .child(rule(pal).key(format!("d{id}")).role("separator")),
         Kind::Math => formula(s, i, width - indent, scale, pal),
-        Kind::Page(page) => page_link(s, id, page, pal),
+        Kind::Page(page) => page_link(s, id, page, touch, pal),
         Kind::Code => code(s, i, pal),
         _ => col().key(format!("b{id}")).grow(1.0).shrink().min_w(0.0).child(lines(s, i, pal)),
     };
-    let level = match b.kind {
-        Kind::H1 => 1,
-        Kind::H2 => 2,
-        Kind::H3 => 3,
-        _ => 0,
-    };
+    let level = level(b.kind);
     // Around static text Rune drops this, around a field it ignores the
     // field's own role.
     let body =
         if level > 0 && s.live == Some(id) { body.role("heading").level(level).label(b.text.as_str()) } else { body };
 
-    let mut row_ =
-        row().key(format!("w{id}")).w_full().pl(MARGIN + indent).pr(MARGIN).pt(above).pb(below).on_hover_change(
-            move |w: &mut Window, over, tx| {
-                pane.run(w, tx, |s, _| {
-                    if over {
-                        s.hot = Some(id);
-                    } else if s.hot == Some(id) {
-                        s.hot = None;
-                    }
-                });
-            },
-        );
-    let gutter = || row().w(STEP).h(line).shrink_by(0.0).center_y();
+    let mut row_ = row_of(b, i == 0).key(format!("w{id}")).on_hover_change(move |w: &mut Window, over, tx| {
+        pane.run(w, tx, |s, _| {
+            if over {
+                s.hot = Some(id);
+            } else if s.hot == Some(id) {
+                s.hot = None;
+            }
+        });
+    });
     row_ = match b.kind {
-        Kind::Bullet => row_
-            .role("listitem")
-            .child(gutter().justify_center().a11y_hidden().child(el().size(5.2, 5.2).radius(2.6).mt(2.0).fill(pal.fg))),
-        Kind::Numbered => row_.role("listitem").child(
-            gutter().justify_end().pr(6.0).child(text(format!("{number}.")).font(theme::style(b.kind)).color(pal.fg)),
-        ),
-        Kind::Todo => row_.role("listitem").child(gutter().pl(3.0).child(checkbox(pane, b, pal))),
-        Kind::Quote => row_.role("blockquote").child(el().w(3.0).mr(13.0).shrink_by(0.0).self_stretch().fill(pal.fg)),
+        Kind::Bullet | Kind::Numbered | Kind::Todo => row_.role("listitem"),
+        Kind::Quote => row_.role("blockquote"),
         _ => row_,
     };
-    row_ = row_.child(body);
+    let marker = match b.kind {
+        Kind::Todo => Some(gutter(b).child(checkbox(pane, b, pal))),
+        _ => marker(b, number, pal),
+    };
+    row_ = row_.children(marker).child(body);
 
     // The selection of whole blocks, over the block with the space that
     // belongs to it, less a small gap to its neighbours.
-    let picked = s.picked.is_some_and(|(a, z)| (a.min(z)..=a.max(z)).contains(&i));
-    let inside = s.across().is_some_and(|sel| (sel.start().block..=sel.end().block).contains(&i))
-        && (b.kind == Kind::Math || !b.kind.has_text());
-    if picked || inside {
+    let selected = s.selected_blocks();
+    let is_selected = selected.contains(&i);
+    // Text has a highlight of its own.
+    if is_selected && (s.picked.is_some() || b.kind == Kind::Math || !b.kind.has_text()) {
         row_ = row_.child(
             el().key(format!("p{id}"))
                 .pin(Some(MARGIN + indent - 4.0), Some(2.0), Some(MARGIN - 4.0), Some(2.0))
@@ -229,12 +228,31 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) 
                 .fade(),
         );
     }
+    // Several are moved by any of them. A finger scrolls the page instead.
+    if is_selected && selected.len() > 1 && !touch {
+        let left = MARGIN + indent + if b.kind == Kind::Todo { STEP } else { 0.0 };
+        row_ = row_.child(
+            el().key(format!("grab{id}"))
+                .pin(Some(left), Some(0.0), Some(MARGIN), Some(0.0))
+                .preserve_focus_on_press(true)
+                .cursor(Cursor::Grab)
+                .on_drag(move |w: &mut Window, d, tx| w.grab(pane, id, d, tx)),
+        );
+    }
     if let Some(moving) = &s.moving {
         if moving.blocks.contains(&i) {
             row_ = row_.opacity(0.4);
         }
         if moving.to == i && !(moving.blocks.start..=moving.blocks.end).contains(&i) {
-            row_ = row_.child(drop_bar(pal));
+            row_ = row_.child(drop_bar(MARGIN, 0.0, pal));
+        }
+    }
+    if let Some((page, to)) = s.carry {
+        if b.kind == Kind::Page(page) {
+            row_ = row_.opacity(0.4);
+        }
+        if to == Some(i) {
+            row_ = row_.child(drop_bar(MARGIN, 0.0, pal));
         }
     }
     let busy = s.typing || s.shown_menu().is_some() || s.selecting || matches!(s.link, LinkUi::Edit { .. });
@@ -249,11 +267,74 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) 
         let left = MARGIN + indent - HANDLE_GAP - GRIP_WIDTH - ADD_WIDTH;
         row_ = row_.child(match b.kind {
             Kind::Math => handles.h_full().pin(Some(left), Some(0.0), None, Some(0.0)),
-            _ => handles.absolute(left, above + middle - HANDLE_HEIGHT / 2.0),
+            _ => handles.absolute(left, spacing(b.kind, i == 0).0 + middle - HANDLE_HEIGHT / 2.0),
         });
     }
     row_
 }
+
+// ---- pieces, also of the picture of a block that is dragged ----
+
+/// A block's row, with the space around the block.
+pub fn row_of(b: &Block, first: bool) -> El {
+    let (above, below) = spacing(b.kind, first);
+    row().w_full().pl(MARGIN + f32::from(b.indent) * STEP).pr(MARGIN).pt(above).pb(below)
+}
+
+/// Room before the text of an item of a list.
+fn gutter(b: &Block) -> El {
+    let look = row().w(STEP).h(theme::style(b.kind).line_px()).shrink_by(0.0).center_y();
+    if b.kind == Kind::Todo { look.pl(3.0) } else { look }
+}
+
+/// What is before the text of a block, by its kind.
+pub fn marker(b: &Block, number: u32, pal: &Palette) -> Option<El> {
+    let marker = match b.kind {
+        Kind::Bullet => {
+            let dot = el().size(5.2, 5.2).radius(2.6).mt(2.0).fill(pal.fg);
+            gutter(b).justify_center().a11y_hidden().child(dot)
+        }
+        Kind::Numbered => {
+            let number = text(format!("{number}.")).font(theme::style(b.kind)).color(pal.fg);
+            gutter(b).justify_end().pr(6.0).child(number)
+        }
+        Kind::Todo => gutter(b).child(tick_box(b, pal)),
+        Kind::Quote => el().w(3.0).mr(13.0).shrink_by(0.0).self_stretch().fill(pal.fg),
+        _ => return None,
+    };
+    Some(marker)
+}
+
+fn tick_box(b: &Block, pal: &Palette) -> El {
+    let look = el().size(16.0, 16.0).radius(3.0).center();
+    match b.checked {
+        true => look.fill(pal.accent).child(icon(&icons::TICK, 13.0).color(Color::srgb(0xff_ff_ff))),
+        false => look.border(1.5, pal.muted),
+    }
+}
+
+/// The line of a divider.
+pub fn rule(pal: &Palette) -> El {
+    el().w_full().h(1.0).fill(pal.line)
+}
+
+/// The text of a block, as it is while it is not edited.
+pub fn body_text(b: &Block, pal: &Palette) -> El {
+    let text = rich(b.text.as_str().to_owned(), theme::spans(b, pal, true));
+    wrapped(text.font(theme::style(b.kind)).color(pal.fg).strikes(theme::strikes(b, pal)), b)
+}
+
+/// The icon and the title of a page.
+pub fn page_title(title: &str, emoji: &str, pal: &Palette) -> El {
+    let style = theme::style(Kind::Page(PageId::FIRST));
+    row()
+        .gap(7.0)
+        .items_start()
+        .child(row().h(style.line_px()).shrink_by(0.0).center_y().child(page_icon(emoji, 19.0, pal)))
+        .child(col().grow(1.0).shrink().min_w(0.0).child(text(title.to_owned()).font(style).color(pal.fg).wrap()))
+}
+
+// ---- what can be pressed ----
 
 /// The add button and the drag handle of a block, left of its first line.
 /// Not for screen readers: the keyboard does the same, and they would come
@@ -280,33 +361,26 @@ fn handles(pane: Pane, id: u32, pal: &Palette) -> El {
         .child(icon(&icons::GRIP, 16.0).color(pal.faint))
         .help("Drag to move, click to select")
         .help_above()
-        .on_drag(move |w: &mut Window, d, tx| pane.run(w, tx, |s, tx| s.grip(id, d, tx)));
+        .on_drag(move |w: &mut Window, d, tx| w.grip(pane, id, d, tx));
     row().key(format!("h{id}")).center_y().a11y_hidden().preserve_focus_on_press(true).fade().child(add).child(grip)
 }
 
 fn checkbox(pane: Pane, b: &Block, pal: &Palette) -> El {
     let id = b.id;
-    let tick = el()
+    tick_box(b, pal)
         .key(format!("c{id}"))
         .role("checkbox")
         .label("Done")
         .checked(b.checked)
         .focusable(true)
         .preserve_focus_on_press(true)
-        .size(16.0, 16.0)
-        .radius(3.0)
-        .center()
         .hit_slop(4.0)
         .cursor(Cursor::Pointer)
         .on_press(pane.on(move |s, _| {
             if let Some(i) = s.index(id) {
                 s.ed.toggle_todo(i);
             }
-        }));
-    match b.checked {
-        true => tick.fill(pal.accent).child(icon(&icons::TICK, 13.0).color(Color::srgb(0xff_ff_ff))),
-        false => tick.border(1.5, pal.muted),
-    }
+        }))
 }
 
 /// The text of a block: static, and under it, in the block that has the
@@ -368,12 +442,7 @@ pub fn lines(s: &Doc, i: usize, pal: &Palette) -> El {
                 pane.run(w, tx, |s, tx| s.link_hover(link.zip(rect), tx));
             });
     }
-    let level = match b.kind {
-        Kind::H1 => 1,
-        Kind::H2 => 2,
-        Kind::H3 => 3,
-        _ => 0,
-    };
+    let level = level(b.kind);
     if !live {
         fixed = fixed.strikes(theme::strikes(b, pal));
         if level > 0 {
@@ -423,11 +492,10 @@ fn linked_page<'a>(s: &'a Doc, b: &Block) -> Option<&'a Page> {
 }
 
 /// A page inside the page: its icon and title, which open it.
-fn page_link(s: &Doc, block: u32, page: PageId, pal: &Palette) -> El {
+fn page_link(s: &Doc, block: u32, page: PageId, touch: bool, pal: &Palette) -> El {
+    let (pane, dragged) = (s.pane, Dragged { page, from: From::Page(s.pages.open()) });
     let title = s.pages.title(page);
-    let emoji = s.pages.get(page).map_or("", |page| &page.icon);
-    let style = theme::style(Kind::Page(page));
-    row()
+    let look = page_title(title, s.pages.icon(page), pal)
         .key(format!("b{block}"))
         .role("link")
         .label(format!("{title}, page"))
@@ -436,48 +504,15 @@ fn page_link(s: &Doc, block: u32, page: PageId, pal: &Palette) -> El {
         .min_w(0.0)
         .ml(-4.0)
         .px(4.0)
-        .gap(7.0)
-        .items_start()
         .radius(4.0)
         .hover_fill(pal.line)
         .cursor(Cursor::Pointer)
-        .on_background_press(s.pane.on(move |s, tx| s.open_page(page, tx.mods())))
-        .on_middle_press(s.pane.on(move |s, tx| s.open_page(page, Mods { cmd: true, ..tx.mods() })))
-        .child(row().h(style.line_px()).shrink_by(0.0).center_y().child(page_icon(emoji, 19.0, pal)))
-        .child(col().grow(1.0).shrink().min_w(0.0).child(text(title.to_owned()).font(style).color(pal.fg).wrap()))
-}
-
-// ---- drags ----
-
-/// The box that selects the blocks it touches.
-pub fn marquee(s: &Doc, pal: &Palette) -> Option<El> {
-    let m = s.marquee?;
-    let start = [m.start[0] + m.origin[0], m.start[1] + m.origin[1]];
-    let (x, y) = (start[0].min(m.pointer[0]), start[1].min(m.pointer[1]));
-    let (w, h) = ((start[0] - m.pointer[0]).abs(), (start[1] - m.pointer[1]).abs());
-    Some(el().key(s.key_of("marquee")).absolute(x, y).size(w, h).radius(2.0).fill(pal.select).inert())
-}
-
-/// The first of the blocks being dragged, which follows the pointer.
-pub fn ghost(s: &Doc, pal: &Palette) -> Option<El> {
-    let moving = s.moving.as_ref()?;
-    let b = &s.ed.blocks()[moving.blocks.start];
-    let words: String = b.text.as_str().chars().take(80).collect();
-    if words.is_empty() {
-        return None;
-    }
-    let words = text(words).font(theme::style(b.kind)).color(pal.fg).single_line();
-    let [x, y] = moving.pointer;
-    Some(
-        el().key(s.key_of("ghost"))
-            .absolute(x + 8.0, y - 16.0)
-            .max_w(420.0)
-            .px(8.0)
-            .py(4.0)
-            .radius(CODE_RADIUS)
-            .fill(pal.code_bg)
-            .opacity(0.8)
-            .inert()
-            .child(words),
-    )
+        .on_middle_press(s.pane.on(move |s, tx| s.open_page(page, Mods { cmd: true, ..tx.mods() })));
+    let look = look.on_background_press(move |w: &mut Window, tx: &mut Tx| {
+        if w.is_click(tx) {
+            pane.run(w, tx, |s, tx| s.open_page(page, tx.mods()));
+        }
+    });
+    // A finger scrolls the page instead of moving this.
+    if touch { look } else { look.on_drag(move |w: &mut Window, d, tx| w.drag_page(dragged, d, tx)) }
 }

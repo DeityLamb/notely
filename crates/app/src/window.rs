@@ -7,12 +7,15 @@ use std::collections::HashMap;
 use notely_core::PageId;
 use rune::{Curve, Easing, Key, KeyEvent, KeyPlatform, Mods, PointerButton, TextEdit, Tx};
 
-use crate::doc::{Doc, digit, letter};
+use crate::doc::{Doc, digit, is_backslash, is_due, letter};
+use crate::manage::Removed;
+use crate::moves::Carried;
 use crate::pages::{self, Closed, Pages, Path};
+use crate::sidebar::{Group, Sidebar, Spot};
 use crate::storage;
 use crate::tabs::{self, Tabs};
 use crate::theme::MOVE;
-use crate::view::tab_key;
+use crate::view::{line_key, tab_key};
 
 /// Where the way to look at a page is saved.
 const SAVED: &str = "peek";
@@ -94,6 +97,12 @@ impl Pane {
     }
 }
 
+/// What moves in this change takes its time.
+fn glide(tx: &mut Tx) {
+    tx.animated();
+    tx.motion_curve(Curve::tween(MOVE, Easing::ENTER));
+}
+
 /// What an editor asks of the window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ask {
@@ -151,21 +160,39 @@ pub struct Window {
     pub page: Doc,
     pub peek: Option<Doc>,
     pub mode: Mode,
+    pub sidebar: Sidebar,
+    /// The page that is dragged.
+    pub carried: Option<Carried>,
+    /// When a drag of one ended.
+    pub dropped: Option<f64>,
+    /// The page removed last, while it can be brought back.
+    pub removed: Option<Removed>,
     /// The pages that were open before.
-    closed: HashMap<PageId, Closed>,
+    pub closed: HashMap<PageId, Closed>,
     started: bool,
 }
 
 impl Window {
     pub fn load() -> Window {
-        Window { mode: Mode::load(), ..Window::new(Tabs::load()) }
+        Window { mode: Mode::load(), sidebar: Sidebar::load(), ..Window::new(Tabs::load()) }
     }
 
     pub fn new(tabs: Tabs) -> Window {
         let path = tabs.shown().path.clone();
         let page = Closed::read(path.page());
         let page = Doc::new(Pane::Main, Pages::new(path).at_blocks(page.ed.blocks()), page);
-        Window { tabs, page, peek: None, mode: Mode::default(), closed: HashMap::new(), started: false }
+        Window {
+            tabs,
+            page,
+            peek: None,
+            mode: Mode::default(),
+            sidebar: Sidebar::default(),
+            carried: None,
+            dropped: None,
+            removed: None,
+            closed: HashMap::new(),
+            started: false,
+        }
     }
 
     /// The editors shown.
@@ -204,8 +231,8 @@ impl Window {
             Ask::Peek(id) if pane == Pane::Main => self.start_peek(id, tx),
             Ask::Peek(id) => self.open_in_peek(id, tx),
             Ask::Back if pane == Pane::Main => self.step(false, tx),
-            Ask::Back => match self.peek.as_ref().and_then(|peek| peek.pages.path.above().last()) {
-                Some(&above) => self.open_in_peek(above, tx),
+            Ask::Back => match self.peek.as_ref().and_then(|peek| peek.pages.path.parent()) {
+                Some(above) => self.open_in_peek(above, tx),
                 None => self.close_peek(tx),
             },
             Ask::Forward if pane == Pane::Main => self.step(true, tx),
@@ -253,6 +280,7 @@ impl Window {
         self.tabs.know(self.page.pages.open(), self.page.ed.page());
         self.tabs.save();
         tx.scroll_into_view(tab_key(self.tabs.shown().id));
+        self.reveal_page(tx);
         self.page.name_window(tx);
         self.page.arrive(tx);
     }
@@ -326,8 +354,83 @@ impl Window {
             Mode::Center => Mode::Side,
         };
         self.mode.save();
+        glide(tx);
+    }
+
+    // ---- the sidebar ----
+
+    pub fn toggle_sidebar(&mut self, tx: &mut Tx) {
+        self.sidebar.toggle();
+        self.reveal_page(tx);
+        glide(tx);
+    }
+
+    /// Makes a page that is in no other, and opens it.
+    pub fn new_page(&mut self, group: Group, mods: Mods, tx: &mut Tx) {
+        let id = PageId(tx.unix_ms() as u64);
+        pages::make_separate(id);
+        if group == Group::Favorites {
+            pages::set_favorites(&pages::favorites().into_iter().chain([id]).collect::<Vec<_>>());
+        }
+        self.sidebar.added();
+        self.go(Path::to(id), mods, tx);
+    }
+
+    /// Lists the pages of a group, or not.
+    pub fn toggle_group(&mut self, group: Group, tx: &mut Tx) {
+        self.sidebar.toggle_group(group);
+        self.list_pages();
         tx.animated();
-        tx.motion_curve(Curve::tween(MOVE, Easing::ENTER));
+    }
+
+    /// Lists the pages in one, or stops.
+    pub fn fold(&mut self, group: Group, id: PageId, unfold: bool, tx: &mut Tx) {
+        self.sidebar.fold(group, id, unfold);
+        self.list_pages();
+        glide(tx);
+    }
+
+    /// A line of the sidebar was pressed.
+    pub fn press_line(&mut self, (group, path): &Spot, mods: Mods, tx: &mut Tx) {
+        if !self.is_click(tx) {
+            return;
+        }
+        let path = match group {
+            Group::Pages => path.clone(),
+            // It is in other pages, wherever it is listed.
+            Group::Favorites => {
+                self.save();
+                pages::find(path.page())
+            }
+        };
+        self.go(path, mods, tx);
+    }
+
+    /// Opens a page of the sidebar, as a link to it would.
+    pub fn go(&mut self, path: Path, mods: Mods, tx: &mut Tx) {
+        if mods.cmd {
+            return self.open_tab(path, mods.shift, tx);
+        }
+        if self.sidebar.uncover() {
+            tx.animated();
+        }
+        if mods.alt { self.start_peek(path.page(), tx) } else { self.open(path, tx) }
+    }
+
+    /// Has the sidebar list the open page, where it is seen.
+    fn reveal_page(&mut self, tx: &mut Tx) {
+        self.sidebar.reveal(&self.page.pages.path);
+        if self.list_pages() {
+            tx.scroll_into_view(line_key(&(Group::Pages, self.page.pages.path.clone())));
+        }
+    }
+
+    /// Brings the sidebar's list up to date. True if it may have changed.
+    fn list_pages(&mut self) -> bool {
+        for doc in std::iter::once(&self.page).chain(&self.peek) {
+            self.sidebar.know(doc.pages.open(), &doc.ed);
+        }
+        self.sidebar.learn()
     }
 
     // ---- tabs ----
@@ -360,7 +463,7 @@ impl Window {
 
     /// Opens the first page in a new tab, and shows that.
     pub fn new_tab(&mut self, tx: &mut Tx) {
-        let id = self.tabs.add(Path::to(PageId::FIRST));
+        let id = self.tabs.add(pages::home());
         self.show_tab(id, tx);
         tx.animated();
     }
@@ -424,6 +527,22 @@ impl Window {
         doc
     }
 
+    /// A page was removed: shows what the tab has instead, if it was open.
+    pub fn leave_removed(&mut self, gone: PageId, tx: &mut Tx) {
+        self.tabs.forget(gone, &pages::home());
+        if self.peek.as_ref().is_some_and(|peek| peek.pages.path.has(gone)) {
+            self.close_peek(tx);
+        }
+        let path = self.tabs.shown().path.clone();
+        if path.page() == self.page.pages.open() {
+            return self.tabs.save();
+        }
+        if let Err(err) = tx.replace_url(&pages::address_of(path.page())) {
+            crate::log(&format!("notely: could not change the address: {err}"));
+        }
+        self.show(path, tx);
+    }
+
     fn put_away_peek(&mut self) {
         if let Some(peek) = self.peek.take() {
             self.put_away(peek);
@@ -447,6 +566,7 @@ impl Window {
         if !has {
             return self.save();
         }
+        self.sidebar.forget();
         self.closed.retain(|&id, page| !page.saver.is_outdated(id));
         for pane in [Pane::Main, Pane::Peek] {
             let Some(old) = pane.doc_mut(self).filter(|doc| doc.is_outdated()) else { continue };
@@ -470,11 +590,13 @@ impl Window {
         if tabs::IN_WINDOW && self.tab_key(ev, tx) {
             return true;
         }
-        let closes = ev.key == Key::Escape && self.peek.is_some();
-        if closes {
-            self.close_peek(tx);
+        match ev.key {
+            _ if ev.mods.cmd && is_backslash(ev, tx) => self.toggle_sidebar(tx),
+            Key::Escape if self.sidebar.uncover() => tx.animated(),
+            Key::Escape if self.peek.is_some() => self.close_peek(tx),
+            _ => return false,
         }
-        closes
+        true
     }
 
     fn tab_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -527,6 +649,14 @@ impl Window {
             self.tabs.know(peek.pages.open(), peek.ed.page());
         }
         self.tabs.know(self.page.pages.open(), self.page.ed.page());
+        changed |= self.list_pages();
+        if let Some(removed) = &self.removed
+            && is_due(removed.until, now, tx)
+        {
+            self.removed = None;
+            tx.animated();
+            changed = true;
+        }
         #[cfg(feature = "probe")]
         crate::probe::report(self);
         changed

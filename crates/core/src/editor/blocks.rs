@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use super::Editor;
 use super::history::Edit;
-use crate::doc::{Kind, MAX_INDENT, Pos, Selection};
+use crate::doc::{Kind, MAX_INDENT, PageId, Pos, Selection};
 use crate::text::Attrs;
 
 impl Editor {
@@ -170,6 +170,42 @@ impl Editor {
         self.splice(range.clone(), Vec::new());
         self.sel = Selection::caret(Pos::new(range.start, 0));
         self.end();
+    }
+
+    /// Puts the block of a page in front of block `at`, or at the end. The
+    /// selection stays with what is selected.
+    pub fn insert_page(&mut self, at: usize, indent: u8, page: PageId) {
+        let at = at.min(self.blocks.len());
+        self.begin(Edit::Other);
+        let mut block = self.new_block(Kind::Page(page));
+        block.indent = indent.min(self.indent_limit(at));
+        self.splice(at..at, vec![block]);
+        self.keep_selection(|i| if i >= at { i + 1 } else { i });
+        self.end();
+    }
+
+    /// Takes out a block, but not what is nested in it. The selection stays
+    /// with what is selected.
+    pub fn remove_block(&mut self, at: usize) {
+        if at >= self.blocks.len() {
+            return;
+        }
+        self.begin(Edit::Other);
+        let depth = self.blocks[at].indent;
+        let nested = at + 1..self.nested_end(at + 1, depth);
+        for i in nested {
+            self.touch(i).indent -= 1;
+        }
+        self.splice(at..at + 1, Vec::new());
+        self.keep_selection(|i| if i > at { i - 1 } else { i });
+        self.end();
+    }
+
+    /// After blocks came or went: `to` says where each is now.
+    fn keep_selection(&mut self, to: impl Fn(usize) -> usize) {
+        let last = self.blocks.len().saturating_sub(1);
+        let follow = |p: Pos| Pos::new(to(p.block).min(last), p.offset);
+        self.sel = Selection { anchor: follow(self.sel.anchor), focus: follow(self.sel.focus) };
     }
 
     /// Puts the caret in a new empty paragraph below a block and the blocks

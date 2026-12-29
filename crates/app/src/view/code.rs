@@ -23,6 +23,11 @@ fn language_name(b: &Block) -> &'static str {
     }
 }
 
+/// What the text of a code block is on.
+pub fn plate(pal: &Palette) -> El {
+    col().px(CODE_PAD.0).py(CODE_PAD.1).radius(CODE_RADIUS).fill(pal.code_bg)
+}
+
 pub fn code(s: &Doc, i: usize, pal: &Palette) -> El {
     let pane = s.pane;
     let b = &s.ed.blocks()[i];
@@ -70,15 +75,11 @@ pub fn code(s: &Doc, i: usize, pal: &Palette) -> El {
         .child(copy);
     let open = s.lang.as_ref().is_some_and(|menu| menu.block == id);
     let options = if open { options } else { options.group_opacity(0.0, 1.0) };
-    col()
+    plate(pal)
         .key(format!("b{id}"))
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .px(CODE_PAD.0)
-        .py(CODE_PAD.1)
-        .radius(CODE_RADIUS)
-        .fill(pal.code_bg)
         .role("group")
         .label("Code")
         .hover_group()

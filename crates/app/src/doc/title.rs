@@ -4,6 +4,7 @@ use notely_core::{Kind, Page, PageId, Pos, Selection};
 use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
 use super::Doc;
+use crate::pages;
 use crate::popups::LinkUi;
 use crate::window::{Ask, Pane};
 
@@ -72,6 +73,7 @@ impl Doc {
     /// Makes a page in place of the text from `at` to the caret, and opens it.
     pub fn new_page(&mut self, at: Pos, tx: &mut Tx) {
         let id = PageId(tx.unix_ms() as u64);
+        pages::make(id);
         self.edit(tx, |ed| ed.run_slash(at, Kind::Page(id)));
         self.ask = Some(Ask::Here(id));
     }

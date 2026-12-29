@@ -40,6 +40,13 @@ ICONS = {
     "CENTER_PEEK": "square-square",
     "BACK": "chevron-left",
     "FORWARD": "chevron-right",
+    "UNFOLDED": "chevron-down",
+    "SIDEBAR": "panel-left",
+    "NEW_PAGE": "file-plus",
+    "MORE": "ellipsis",
+    "TRASH": "trash-2",
+    "STAR": "star",
+    "STAR_OFF": "star-off",
 }
 
 HEAD = '''//! The icons of buttons, from Lucide {version} (ISC, some of them MIT: see

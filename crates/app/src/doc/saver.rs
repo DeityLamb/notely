@@ -2,7 +2,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use notely_core::{PageId, store};
+use notely_core::{Editor, PageId, store};
 use rune::Tx;
 
 use super::{Doc, is_due};
@@ -31,6 +31,22 @@ impl Saver {
     /// For a document whose version `saved` is what storage has: `stored`.
     pub fn new(saved: u32, stored: Option<&str>) -> Saver {
         Saver { saved, stored: stored.map(hash), ..Saver::default() }
+    }
+
+    /// Writes a document to storage, if it changed.
+    pub fn save(&mut self, id: PageId, ed: &Editor) {
+        let version = ed.version();
+        if version != self.saved {
+            let text = store::save(ed.page(), ed.blocks());
+            match storage::save(&pages::name(id), &text) {
+                Ok(()) => (self.saved, self.stored) = (version, Some(hash(&text))),
+                Err(err) => {
+                    self.failed = Some(version);
+                    crate::log(&format!("notely: could not save: {err}"));
+                }
+            }
+        }
+        (self.pending, self.dirty_since) = (None, None);
     }
 
     /// Whether storage has something else than was read or written here.
@@ -72,17 +88,6 @@ impl Doc {
 
     /// Writes the document to storage, if it changed.
     pub fn save(&mut self) {
-        let version = self.ed.version();
-        if version != self.saver.saved {
-            let text = store::save(self.ed.page(), self.ed.blocks());
-            match storage::save(&pages::name(self.pages.open()), &text) {
-                Ok(()) => (self.saver.saved, self.saver.stored) = (version, Some(hash(&text))),
-                Err(err) => {
-                    self.saver.failed = Some(version);
-                    crate::log(&format!("notely: could not save: {err}"));
-                }
-            }
-        }
-        (self.saver.pending, self.saver.dirty_since) = (None, None);
+        self.saver.save(self.pages.open(), &self.ed);
     }
 }

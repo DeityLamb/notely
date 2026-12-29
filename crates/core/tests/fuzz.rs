@@ -230,7 +230,11 @@ fn session(seed: u64, steps: usize) {
             30 => {
                 let n = e.blocks().len();
                 let at = rng.next(n);
-                e.delete_blocks(at..at + 1 + rng.next(3));
+                match rng.next(3) {
+                    0 => e.remove_block(at),
+                    1 => e.insert_page(at, rng.next(4) as u8, PageId(7)),
+                    _ => e.delete_blocks(at..at + 1 + rng.next(3)),
+                }
             }
             28 => e.add_below(rng.next(e.blocks().len())),
             29 => {

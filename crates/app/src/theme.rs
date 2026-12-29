@@ -56,6 +56,7 @@ pub fn cover(name: &str) -> (Color, Color) {
     (hex(*a), hex(*b))
 }
 
+#[derive(Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
     pub bg: Color,
@@ -175,6 +176,22 @@ impl Palette {
                     hex(0xfd_eb_ec),
                 ],
             }
+        }
+    }
+
+    /// The colours on the sidebar, which is the same blue in the light and in
+    /// the dark. It takes dark text: white is too faint on it to read.
+    pub fn sidebar(&self) -> Self {
+        let ink = hex(0x0f_14_17);
+        Palette {
+            bg: hex(0x25_96_be),
+            line: hex(0x4f_b1_d4),
+            fg: ink,
+            muted: hex(0x14_22_29),
+            faint: hex(0x14_22_29),
+            accent: ink,
+            select: Color::srgba(0xff_ff_ff_66),
+            ..*self
         }
     }
 }

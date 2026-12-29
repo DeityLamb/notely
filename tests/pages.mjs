@@ -413,6 +413,15 @@ test('browser-tabs', null, async (app, check) => {
   const tab = await opened(() => ctrlClick('Inside, page', 30));
   check('Ctrl+click opens a page in a tab', (await titleOf(tab)) === 'Inside' && tab.url().endsWith('#a1'), tab.url());
   check('and leaves this one as it was', (await app.state()).title === 'Outside');
+  await app.key('Control+Backslash');
+  await opened(async () => {
+    await page.keyboard.down('Control');
+    await new Sidebar(app).click('Inside');
+    await page.keyboard.up('Control');
+  });
+  await sleep(500);
+  check('one for each click, also in the sidebar', context.pages().length === 3, context.pages().length);
+  await app.key('Control+Backslash');
 
   // What the other tab changes is here when this one is gone back to.
   await page.bringToFront();
@@ -452,4 +461,325 @@ test('browser-tabs', null, async (app, check) => {
   check('Alt+Left goes back', await until(async () => (await app.state()).title === 'Outside', 3));
   await app.key('Alt+ArrowRight');
   check('Alt+Right forward again', await until(async () => (await app.state()).title === 'Inside', 3));
+});
+
+test('path', TALL, async (app, check) => {
+  const bar = () =>
+    app.page.evaluate(() => {
+      const path = document.querySelector('[data-rune-a11y] [aria-label="Path"]');
+      return { text: path?.textContent, top: path?.getBoundingClientRect().top };
+    });
+  const before = await bar();
+  check('the first page has a path too', before.text.includes('Tall') && before.top === 0, before);
+  await app.page.mouse.move(500, 500);
+  await app.page.mouse.wheel(0, 900);
+  await sleep(500);
+  const after = await bar();
+  check('which stays when it is scrolled', after.top === 0 && after.text.includes('Tall'), after);
+});
+
+/** The sidebar, as tests use it. */
+class Sidebar {
+  constructor(app) {
+    this.app = app;
+  }
+
+  /**
+   * The titles of the pages in a group, each after a dot for every page it is
+   * in.
+   */
+  lines(group = 'Pages') {
+    return this.app.page.evaluate(group => {
+      const tree = document.querySelector(`[data-rune-a11y] [role="tree"][aria-label="${group}"]`);
+      const lines = [...(tree?.querySelectorAll('[role="treeitem"]') ?? [])];
+      return lines.map(line => '.'.repeat(line.ariaLevel - 1) + line.textContent.trim()).join(' ');
+    }, group);
+  }
+
+  async lists(lines, group) {
+    const isSo = await until(async () => (await this.lines(group)) === lines, 2);
+    await sleep(300);
+    return isSo;
+  }
+
+  /** A point in the line of a page, `down` of the way from its top. */
+  async at(title, down = 0.5, group = 'Pages') {
+    const [x, y, , height] = await this.box(title, group);
+    return [x + 140, y + height * down];
+  }
+
+  async box(title, group = 'Pages') {
+    const find = ([title, group]) => {
+      const lines = [...document.querySelectorAll(`[data-rune-a11y] [aria-label="${group}"] [role="treeitem"]`)];
+      const rect = lines.find(line => line.textContent.trim() === title)?.getBoundingClientRect();
+      return rect && [rect.x, rect.y, rect.width, rect.height];
+    };
+    let box;
+    await until(async () => (box = await this.app.page.evaluate(find, [title, group])), 2);
+    if (!box) throw new Error(`no "${title}" among the ${group}`);
+    return box;
+  }
+
+  async click(title, group, options) {
+    await this.app.page.mouse.click(...(await this.at(title, 0.5, group)), options);
+    await sleep(200);
+  }
+
+  /** Lists the pages in one, or not: with the arrow in place of its icon. */
+  async fold(title) {
+    const [x, y, , height] = await this.box(title);
+    const line = (await this.lines()).split(/ (?=\.|[A-Z])/).find(line => line.replace(/^\.+/, '') === title);
+    const level = line.lastIndexOf('.') + 1;
+    await this.app.page.mouse.move(x + 16 + 18 * level, y + height / 2);
+    await sleep(250);
+    await this.app.page.mouse.click(x + 16 + 18 * level, y + height / 2);
+    await sleep(200);
+  }
+
+  /** Opens the menu of a page with its button, and presses a line of it. */
+  async menu(title, item) {
+    const [x, y, width, height] = await this.box(title);
+    await this.app.page.mouse.move(x + 140, y + height / 2);
+    await sleep(250);
+    await this.app.page.mouse.click(x + width - 15, y + height / 2);
+    await sleep(250);
+    if (item) await this.app.click(item, 60);
+  }
+}
+
+test('sidebar', null, async (app, check) => {
+  const { page } = app;
+  await app.store(NESTED);
+  const sidebar = new Sidebar(app);
+  const textLeft = async () => (await app.box('after'))[0];
+
+  check('it is not there at first', (await sidebar.lines()) === '');
+  const left = await textLeft();
+  const button = `${await app.box('Sidebar')}`;
+  await app.click('Sidebar', 10);
+  check('its button shows it, with the pages', await sidebar.lists('Outside .Inside'), await sidebar.lines());
+  check('and is where it was, to hide it again', `${await app.box('Sidebar')}` === button, [
+    button,
+    await app.box('Sidebar'),
+  ]);
+  check('the page moves aside', (await textLeft()) > left + 80, [left, await textLeft()]);
+  await app.shot();
+
+  await sidebar.click('Inside');
+  check('a click opens a page', await until(async () => (await app.state()).title === 'Inside', 3));
+  check('at its address', page.url().endsWith('#a1'), page.url());
+  await sidebar.fold('Inside');
+  check('the arrow lists the pages in it', await sidebar.lists('Outside .Inside ..Deepest'), await sidebar.lines());
+  await page.keyboard.down('Alt');
+  await sidebar.click('Deepest');
+  await page.keyboard.up('Alt');
+  check('Alt+click peeks', await until(async () => (await app.state()).peek?.title === 'Deepest', 3));
+  await app.key('Escape');
+  await sidebar.click('Outside');
+  await until(async () => (await app.state()).title === 'Outside');
+
+  await app.key('Control+Home', 'ArrowUp');
+  await app.type('!');
+  check(
+    'a new title is there as it is typed',
+    await sidebar.lists('Outside! .Inside ..Deepest'),
+    await sidebar.lines(),
+  );
+  await app.key('Enter', 'ArrowDown', 'Delete');
+  check('a page that is deleted goes', await sidebar.lists('Outside!'), await sidebar.lines());
+  await app.key('Control+z');
+  check('and comes back', await sidebar.lists('Outside! .Inside ..Deepest'), await sidebar.lines());
+
+  await app.key('Control+Backslash');
+  check('Ctrl+\\ hides it', await sidebar.lists(''), await sidebar.lines());
+  check('and the page is where it was', (await textLeft()) === left, [left, await textLeft()]);
+  await app.key('Control+Backslash');
+  await page.reload();
+  await app.started();
+  check('it is there after a reload', await sidebar.lists('Outside! .Inside ..Deepest'), await sidebar.lines());
+
+  await page.goto(`${page.url().split('#')[0]}#a2`);
+  await until(async () => (await app.state()).title === 'Deepest');
+  await sidebar.fold('Outside!');
+  check('it folds', await sidebar.lists('Outside!'), await sidebar.lines());
+
+  await app.click('New page', 20);
+  check('New page makes one that is in no other', await sidebar.lists('Outside! Untitled'), await sidebar.lines());
+  check('and opens it, at its title', (await app.focus()) === 'Page title' && (await app.state()).title === '');
+  await app.type('Apart');
+  check('it is named there', await sidebar.lists('Outside! Apart'), await sidebar.lines());
+  const path = await page.evaluate(() => document.querySelector('[data-rune-a11y] [aria-label="Path"]').textContent);
+  check('nothing is above it', path.trim() === 'Apart', path);
+  await app.saved();
+  await page.reload();
+  await app.started();
+  check('it is kept, and found by its address', (await app.state()).title === 'Apart', await app.state());
+  check('and listed', await sidebar.lists('Outside! Apart'), await sidebar.lines());
+  await sidebar.click('Outside!');
+  await until(async () => (await app.state()).title === 'Outside!');
+
+  await page.setViewportSize({ width: 420, height: 800 });
+  await sleep(400);
+  check('a narrow window has no room for it', await sidebar.lists(''), await sidebar.lines());
+  await app.click('Sidebar', 10);
+  check('there it is over the page', await sidebar.lists('Outside! Apart'), await sidebar.lines());
+  await app.shot('narrow');
+  await sidebar.click('Apart');
+  await until(async () => (await app.state()).title === 'Apart');
+  check('and goes when a page is chosen', await sidebar.lists(''), await sidebar.lines());
+  await app.click('Sidebar', 10);
+  await page.mouse.click(400, 500);
+  check('or with a click beside it', await sidebar.lists(''), await sidebar.lines());
+});
+
+test('moving-pages', null, async (app, check) => {
+  const { page } = app;
+  await app.store({
+    ...NESTED,
+    'notely:page-b1.notely': doc('Apart' + PLAIN, 'p00\tapart text\t'),
+    'notely:pages': '0 b1',
+  });
+  const sidebar = new Sidebar(app);
+  await app.key('Control+Backslash');
+  await sidebar.fold('Inside');
+  check(
+    'pages in others and apart are listed',
+    await sidebar.lists('Outside .Inside ..Deepest Apart'),
+    await sidebar.lines(),
+  );
+
+  /** Drags from one point to another, and looks before letting go. */
+  const drag = async (from, to, shot) => {
+    await app.drag(from, to, shot);
+    await sleep(300);
+  };
+  await drag(await sidebar.at('Apart'), await sidebar.at('Outside', 0.1), 'before');
+  check('one is dropped above another', await sidebar.lists('Apart Outside .Inside ..Deepest'), await sidebar.lines());
+  check('and is not opened by that', (await app.state()).title === 'Outside');
+  await drag(await sidebar.at('Apart'), await sidebar.at('Inside'), 'into');
+  check('or into another', await sidebar.lists('Outside .Inside ..Deepest ..Apart'), await sidebar.lines());
+  await drag(await sidebar.at('Apart'), await sidebar.at('Deepest', 0.1));
+  check('and in there above one', await sidebar.lists('Outside .Inside ..Apart ..Deepest'), await sidebar.lines());
+  await drag(await sidebar.at('Inside'), await sidebar.at('Inside', 0.9));
+  check('a small move is no click', (await app.state()).title === 'Outside');
+  await drag(await sidebar.at('Outside'), await sidebar.at('Deepest'));
+  check('but not into one in it', await sidebar.lists('Outside .Inside ..Apart ..Deepest'), await sidebar.lines());
+
+  const [x, y] = await sidebar.at('Deepest');
+  await drag([x, y], [x, y + 200], 'end');
+  check('below them all it is apart', await sidebar.lists('Outside .Inside ..Apart Deepest'), await sidebar.lines());
+  await sidebar.click('Inside');
+  let s = await app.state();
+  check('the page it was in has it no more', s.title === 'Inside' && !s.blocks.join().includes('162'), s.blocks);
+
+  // Out of the text.
+  await drag(await app.at('Apart, page', 30), await sidebar.at('Outside', 0.1), 'link');
+  check('a link is dragged to the list', await sidebar.lists('Apart Outside .Inside Deepest'), await sidebar.lines());
+  await sidebar.click('Outside');
+  const link = await app.at('Inside, page', 0);
+  await page.mouse.move(link[0] + 30, link[1]);
+  await sleep(350);
+  await drag([link[0] - 10, link[1]], await sidebar.at('Deepest', 0.9), 'grip');
+  check('and by its handle', await sidebar.lists('Apart Outside Deepest Inside'), await sidebar.lines());
+  s = await app.state();
+  check('which takes it out of the text', !s.blocks.some(b => b.startsWith('Page')), s.blocks);
+
+  await app.click('after', 10);
+  await app.key('Control+z');
+  check(
+    'undo brings it back there',
+    (await app.state()).blocks.some(b => b.startsWith('Page')),
+  );
+  await app.key('Control+Shift+z');
+
+  await page.mouse.move(...(await sidebar.at('Apart')));
+  await page.mouse.down();
+  await page.mouse.move(...(await sidebar.at('Outside', 0.9)), { steps: 5 });
+  await app.key('Escape');
+  await page.mouse.up();
+  check('Esc drops nothing', await sidebar.lists('Apart Outside Deepest Inside'), await sidebar.lines());
+
+  await page.reload();
+  await app.started();
+  check('it is kept so', await sidebar.lists('Apart Outside Deepest Inside'), await sidebar.lines());
+
+  // Out of the list, into the text.
+  await sidebar.click('Outside');
+  const after = await app.at('after', 40, 24);
+  await drag(await sidebar.at('Apart'), after, 'text');
+  s = await app.state();
+  check('one is dropped into the text', s.blocks.at(-1).startsWith('Page') && s.title === 'Outside', s.blocks);
+  check('and is in that page then', await sidebar.lists('Outside .Apart Deepest Inside'), await sidebar.lines());
+  await drag(await app.at('Apart, page', 30), await app.at('task', 40, 2));
+  s = await app.state();
+  check('a link moves within the text', s.blocks[1].startsWith('Page') && s.blocks.length === 4, s.blocks);
+
+  const [x0, y0] = await sidebar.box('Outside');
+  await page.mouse.click(x0 + 20, y0 - 15);
+  check('the list folds', await sidebar.lists(''), await sidebar.lines());
+});
+
+test('page-menu', null, async (app, check) => {
+  const { page } = app;
+  await app.store(NESTED);
+  const sidebar = new Sidebar(app);
+  await app.key('Control+Backslash');
+  await sidebar.lists('Outside .Inside');
+
+  await sidebar.menu('Inside');
+  const items = (await app.tree()).filter(line => /^menuitem/.test(line)).join();
+  check('the dots open a menu', /Duplicate.*Rename.*Remove.*Add to favorites/.test(items), items);
+  await app.shot();
+  await app.key('Escape');
+  check('Esc closes it', !(await app.has('menuitem')));
+  await sidebar.click('Inside', 'Pages', { button: 'right' });
+  check('so does a right click open it', await app.has('menuitem', 'Rename'));
+
+  await app.click('Rename', 60);
+  await app.type('Named');
+  await app.key('Enter');
+  check('Rename takes a new title', await sidebar.lists('Outside .Named'), await sidebar.lines());
+  check('also where the page is led to', Boolean(await app.box('Named, page')));
+  await app.key('End');
+  await app.type('+');
+  let s = await app.state();
+  check('and gives the keyboard back', s.blocks[0] === 'Paragraph|0|before+', s);
+  await sidebar.menu('Outside', 'Rename');
+  await app.type('Home');
+  await page.mouse.click(700, 600);
+  s = await app.state();
+  check('a click elsewhere takes it too, in an open page', s.title === 'Home', s.title);
+  await sidebar.menu('Home', 'Rename');
+  await app.type('No');
+  await app.key('Escape');
+  check('Esc does not', await sidebar.lists('Home .Named'), await sidebar.lines());
+
+  await sidebar.menu('Named', 'Duplicate');
+  check('Duplicate puts a copy below', await sidebar.lists('Home .Named .Named (copy)'), await sidebar.lines());
+  await sidebar.fold('Named (copy)');
+  check('with copies of its pages', await sidebar.lists('Home .Named .Named (copy) ..Deepest'), await sidebar.lines());
+
+  check('no favorites at first', (await sidebar.lines('Favorites')) === '' && !(await app.has('button', 'Favorites')));
+  await sidebar.menu('Deepest', 'Add to favorites');
+  check('a favorite is above the pages', await sidebar.lists('Deepest', 'Favorites'), await sidebar.lines('Favorites'));
+  await app.drag(await sidebar.at('Named'), await sidebar.at('Deepest', 0.1, 'Favorites'), 'favorite');
+  check('one is dragged there', await sidebar.lists('Named Deepest', 'Favorites'), await sidebar.lines('Favorites'));
+  check('and stays where it is', await sidebar.lists('Home .Named .Named (copy) ..Deepest'), await sidebar.lines());
+  await sidebar.click('Deepest', 'Favorites');
+  check('a favorite opens', await until(async () => (await app.state()).title === 'Deepest', 3));
+
+  await sidebar.menu('Named (copy)', 'Remove');
+  check('Remove takes a page away', await sidebar.lists('Home .Named'), await sidebar.lines());
+  check('with those in it, and leaves them', (await app.state()).title === 'Home', await app.state());
+  check('also as favorites', await sidebar.lists('Named', 'Favorites'), await sidebar.lines('Favorites'));
+  await app.shot('removed');
+  await app.click('Undo', 10);
+  check('Undo brings it back', await sidebar.lists('Home .Named .Named (copy) ..Deepest'), await sidebar.lines());
+  check('and the favorite', await sidebar.lists('Named Deepest', 'Favorites'), await sidebar.lines('Favorites'));
+
+  await sidebar.click('Deepest', 'Favorites', { button: 'right' });
+  await app.click('Remove from favorites', 60);
+  await sidebar.click('Named', 'Favorites', { button: 'right' });
+  await app.click('Remove from favorites', 60);
+  check('without favorites the group goes', !(await app.has('button', 'Favorites')));
 });

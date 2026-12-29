@@ -45,15 +45,16 @@ fn widths(room: f32, n: usize) -> (f32, f32) {
     (if left >= NARROWEST { left.min(WIDEST) } else { SMALL }, SMALL)
 }
 
+/// The bar over a page this wide, with `left` for what is over its beginning.
 /// Nothing in a browser: it has a bar of its own.
-pub fn bar(w: &Window, cx: &mut Cx<Window>, pal: &Palette) -> Option<El> {
+pub fn bar(w: &Window, width: f32, left: f32, cx: &mut Cx<Window>, pal: &Palette) -> Option<El> {
     if !IN_WINDOW {
         return None;
     }
     cx.caption_color(pal.fg);
-    let insets = cx.chrome_insets();
-    let taken = insets.leading + insets.trailing + 4.0 * PAD + 3.0 * TOOL + GAP + FREE;
-    let room = (cx.window_width() - taken).max(SMALL);
+    let trailing = cx.chrome_insets().trailing;
+    let taken = left + trailing + 4.0 * PAD + 3.0 * TOOL + GAP + FREE;
+    let room = (width - taken).max(SMALL);
 
     let tabs = w.tabs.all();
     let (shown, other) = widths(room, tabs.len());
@@ -73,6 +74,8 @@ pub fn bar(w: &Window, cx: &mut Cx<Window>, pal: &Palette) -> Option<El> {
         .scroll_edge_fade(16.0)
         .child(list);
 
+    // As grey as the titles of the tabs beside it.
+    let grey = Palette { fg: pal.muted, ..*pal };
     let step = |kind: &Tool, forward: bool| {
         let can = w.tabs.shown().can_go(forward);
         tool(kind, false, pal, move |w, tx| w.step(forward, tx)).disabled(!can).opacity(if can { 1.0 } else { 0.35 })
@@ -83,14 +86,14 @@ pub fn bar(w: &Window, cx: &mut Cx<Window>, pal: &Palette) -> Option<El> {
         .w_full()
         .h(HEIGHT)
         .shrink_by(0.0)
-        .pl(insets.leading + PAD)
-        .pr(insets.trailing + PAD)
+        .pl(left + PAD)
+        .pr(trailing + PAD)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], pal.line)
         .window_drag()
         .child(row().gap(GAP).child(step(&BACK, false)).child(step(&FORWARD, true)))
         .child(strip.ml(PAD))
-        .child(tool(&NEW, false, pal, Window::new_tab).ml(PAD / 2.0));
+        .child(tool(&NEW, false, &grey, Window::new_tab).ml(PAD / 2.0));
     Some(bar)
 }
 

@@ -26,12 +26,13 @@ mod title;
 mod typing;
 
 use std::cell::Cell;
+use std::ops::Range;
 
-use notely_core::{Block, Editor, Kind, Pos, Selection};
+use notely_core::{Block, Editor, Kind, PageId, Pos, Selection};
 use rune::{LiveRegion, TextEdit, Tx};
 
-pub use keys::{digit, letter};
-pub use mouse::{Marquee, Moving};
+pub use keys::{digit, is_backslash, letter};
+pub use mouse::{DRAG, Marquee, Moving, scroll_at_edge};
 pub use saver::Saver;
 pub use typing::difference;
 
@@ -89,6 +90,9 @@ pub struct Doc {
     /// The pointer has not moved since the last typing: no handles meanwhile.
     pub typing: bool,
     pub moving: Option<Moving>,
+    /// A page that is dragged over the window, and the block it would be put
+    /// in front of here.
+    pub carry: Option<(PageId, Option<usize>)>,
     pub marquee: Option<Marquee>,
     /// The scrolled area, in the window.
     pub viewport: [f32; 4],
@@ -137,6 +141,7 @@ impl Doc {
             hot: None,
             typing: false,
             moving: None,
+            carry: None,
             marquee: None,
             viewport: [0.0; 4],
             scroll,
@@ -236,6 +241,23 @@ impl Doc {
         self.show(tx);
     }
 
+    /// Runs commands of the editor that are not for the keyboard to follow:
+    /// what is selected stays so, and the page where it is scrolled to.
+    pub fn change_in_place(&mut self, tx: &mut Tx, f: impl FnOnce(&mut Editor)) {
+        let picked = self.picked.map(|(a, b)| (self.id(a), self.id(b)));
+        self.ed.set_time(tx.clock() * 1000.0);
+        f(&mut self.ed);
+        self.pages.learn(self.ed.blocks());
+        if self.title.text != self.ed.page().title {
+            self.title = TextEdit::new(self.ed.page().title.as_str());
+        }
+        (self.menu, self.math) = (None, None);
+        self.picked = picked.and_then(|(a, b)| self.index(a).zip(self.index(b)));
+        if picked.is_some() && self.picked.is_none() {
+            self.show(tx);
+        }
+    }
+
     /// Gives the keyboard to what the editor's selection is in.
     pub fn show(&mut self, tx: &mut Tx) {
         let sel = self.ed.selection();
@@ -314,6 +336,17 @@ impl Doc {
         let blocks = sel.end().block - sel.start().block + 1;
         let what = if grew { "selected" } else { "unselected" };
         tx.announce(format!("{text} {what}, {blocks} blocks"), LiveRegion::Polite);
+    }
+
+    /// The blocks selected as blocks.
+    pub fn picked_blocks(&self) -> Option<Range<usize>> {
+        self.picked.map(|(a, b)| a.min(b)..a.max(b) + 1)
+    }
+
+    /// Those, or the ones that the selected text is in, if it is in several.
+    pub fn selected_blocks(&self) -> Range<usize> {
+        let across = || self.across().map(|sel| sel.start().block..sel.end().block + 1);
+        self.picked_blocks().or_else(across).unwrap_or(0..0)
     }
 
     /// The text between two positions.

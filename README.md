@@ -50,7 +50,8 @@ rustup installs them on first use.
   - `doc.rs` an editor of one page: what it shows of the selection. In `doc/`,
     what the keys, typing, the mouse and the title do, and saving
   - `view.rs` how the window looks. In `view/`, the top of a page, its blocks,
-    code, formulas, the frame of the page peeked at, and the bar with the tabs
+    code, formulas, the frame of the page peeked at, the sidebar, the bar with
+    the tabs, and what a drag shows
   - `popups.rs` the slash menu, formatting toolbar, link popup, language list
     and equation editor
   - `colors.rs` the toolbar's colour button and picker
@@ -58,6 +59,8 @@ rustup installs them on first use.
   - `window.rs` what the window shows: a page, and the one peeked at over
     it; and going from page to page and from tab to tab
   - `tabs.rs` the tabs of the desktop app, and the history of each
+  - `sidebar.rs` which pages the sidebar lists; `moves.rs` dragging them,
+    `manage.rs` what their menu does
   - `pages.rs` pages within pages: where each is kept, and the way to it
   - `math.rs` formulas: TeX laid out by RaTeX (KaTeX's layout, in Rust) and
     drawn from the KaTeX fonts' outlines at the size shown. The fonts are in
@@ -141,7 +144,8 @@ a link, edits the address.
 
 Hovering a block shows two handles left of it: `+` opens a paragraph below, the
 grip moves the block when dragged (with the blocks nested under it, or the
-whole selection when it spans several) and selects it when clicked. Escape
+whole selection when it spans several) and selects it when clicked. When several
+blocks are selected, any of them can be dragged too, not only the grip. Escape
 cancels a drag.
 
 Blocks can be selected as blocks: click a grip (Shift+click extends), press
@@ -177,6 +181,21 @@ between that half (side peek) and the middle (center peek, which a click
 outside closes). Where it was last is remembered. In a narrow window it covers
 the page. A page inside it opens in full with a click, and in its place with
 Alt+click.
+
+The sidebar lists all pages, as they are in each other, and above them the
+favorites, if there are any. The button at the top left, or Ctrl+\, shows and
+hides it; in a narrow window it goes over the page. New page, or the + of a
+group, makes a page that is in no other. A click on a page does what one on a
+link to it does, also with Ctrl or Alt; the arrow in place of its icon lists
+the pages in it. The dots at its end, or a right click, open a menu to copy it
+with all that is in it, rename it, remove it, or make it a favorite. A removed
+page can be brought back for ten seconds; its document stays where it is saved.
+
+A page can be dragged to another place in the list, onto another page to put it
+in there, among the favorites, or into the text of an open page; and from the
+text, by its link or its handle, into the list. Its block goes along: what the
+sidebar shows is only where the blocks of pages are, besides the lists of the
+pages in no other (`pages`) and of the favorites (`favorites`).
 
 Ctrl+click on a page, on the path or on the button that opens in full, or a
 click with the middle button, opens a new tab: one of the browser's, or in the

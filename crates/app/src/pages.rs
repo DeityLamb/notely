@@ -1,10 +1,11 @@
 //! Pages within pages. Each is a document of its own, kept by itself; a page
-//! block in one leads to another. This is where they are kept, what they are
-//! called, and the way to each. `window.rs` goes from one to another.
+//! block in one leads to another, and a page that is in no other is separate.
+//! This is where they are kept, what they are called, and the way to each.
+//! `window.rs` goes from one to another.
 
 use std::collections::{HashMap, HashSet};
 
-use notely_core::{Block, Editor, Kind, Page, PageId, markdown, store};
+use notely_core::{Block, Editor, Kind, Page, PageId, RichText, markdown, store};
 
 use crate::doc::Saver;
 use crate::storage;
@@ -39,6 +40,16 @@ impl Path {
         &self.above
     }
 
+    /// The page it is in, on this way.
+    pub fn parent(&self) -> Option<PageId> {
+        self.above.last().copied()
+    }
+
+    /// Whether the way leads to a page or through it.
+    pub fn has(&self, page: PageId) -> bool {
+        self.pages().any(|other| other == page)
+    }
+
     /// On to a page that this one leads to, or back to one it is in.
     pub fn then(mut self, page: PageId) -> Path {
         match self.above.iter().position(|&above| above == page) {
@@ -47,6 +58,13 @@ impl Path {
             None => {}
         }
         Path { page, ..self }
+    }
+
+    /// The way to the page that one on this way is in, if it is on it.
+    pub fn before(&self, page: PageId) -> Option<Path> {
+        let mut pages = self.pages().take_while(|&other| other != page);
+        let first = Path::to(pages.next()?);
+        Some(pages.fold(first, Path::then))
     }
 
     /// Every page on the way, and the page itself.
@@ -94,6 +112,11 @@ impl Pages {
         self.get(id).map_or(UNTITLED, shown_title)
     }
 
+    /// Its emoji, or nothing.
+    pub fn icon(&self, id: PageId) -> &str {
+        self.get(id).map_or("", |page| &page.icon)
+    }
+
     /// Looks up the pages on the path and those that `blocks` lead to, unless
     /// they are known.
     pub fn learn(&mut self, blocks: &[Block]) {
@@ -133,6 +156,93 @@ impl Closed {
             if id == PageId::FIRST { welcome() } else { Default::default() }
         });
         Closed::new(Editor::from_page(page, blocks), stored.as_deref())
+    }
+}
+
+/// Where the separate pages and the favorites are listed.
+const SEPARATE: &str = "pages";
+const FAVORITES: &str = "favorites";
+
+/// The pages that are in no other, in their order. At first that is one.
+pub fn separate() -> Vec<PageId> {
+    let ids = listed(SEPARATE);
+    if ids.is_empty() { vec![PageId::FIRST] } else { ids }
+}
+
+pub fn set_separate(ids: &[PageId]) {
+    list(SEPARATE, ids);
+}
+
+pub fn favorites() -> Vec<PageId> {
+    listed(FAVORITES)
+}
+
+pub fn set_favorites(ids: &[PageId]) {
+    list(FAVORITES, ids);
+}
+
+fn listed(name: &str) -> Vec<PageId> {
+    storage::load(name).unwrap_or_default().split(' ').filter_map(|id| id.parse().ok()).collect()
+}
+
+fn list(name: &str, ids: &[PageId]) {
+    keep(name, &ids.iter().map(PageId::to_string).collect::<Vec<_>>().join(" "));
+}
+
+/// The page that new tabs open.
+pub fn home() -> Path {
+    Path::to(separate()[0])
+}
+
+/// A page and all that are in it, or in one of those, as saved.
+pub fn within(id: PageId) -> HashSet<PageId> {
+    let mut seen = HashSet::from([id]);
+    let mut ids = vec![id];
+    while let Some(id) = ids.pop() {
+        ids.extend(links(Closed::read(id).ed.blocks()).filter(|&id| seen.insert(id)));
+    }
+    seen
+}
+
+/// Copies a page and all that are in it. Links up to the pages `above` it
+/// stay as they are. Gives the copy.
+pub fn copy(id: PageId, above: &[PageId], now: u64) -> PageId {
+    let mut free = (now..).map(PageId).filter(|&id| !exists(id));
+    let mut ids = within(id);
+    ids.retain(|id| !above.contains(id));
+    let copies: HashMap<PageId, PageId> = ids.into_iter().zip(&mut free).collect();
+    for (&from, &to) in &copies {
+        let ed = Closed::read(from).ed;
+        let mut page = ed.page().clone();
+        if from == id {
+            page.title = format!("{} (copy)", shown_title(&page));
+        }
+        let mut blocks = ed.blocks().to_vec();
+        for block in &mut blocks {
+            if let Kind::Page(id) = &mut block.kind {
+                *id = copies.get(id).copied().unwrap_or(*id);
+            }
+        }
+        keep(&name(to), &store::save(&page, &blocks));
+    }
+    copies[&id]
+}
+
+/// Makes an empty page, to be led to.
+pub fn make(id: PageId) {
+    let blocks = [Block::new(Kind::Paragraph, RichText::default())];
+    keep(&name(id), &store::save(&Page::default(), &blocks));
+}
+
+/// Makes an empty page that is in no other.
+pub fn make_separate(id: PageId) {
+    make(id);
+    set_separate(&separate().into_iter().chain([id]).collect::<Vec<_>>());
+}
+
+fn keep(name: &str, text: &str) {
+    if let Err(err) = storage::save(name, text) {
+        crate::log(&format!("notely: could not make a page: {err}"));
     }
 }
 
@@ -187,19 +297,19 @@ fn keep_unreadable(id: PageId, saved: &str) {
 }
 
 /// The pages that page blocks lead to.
-fn links(blocks: &[Block]) -> impl Iterator<Item = PageId> {
+pub fn links(blocks: &[Block]) -> impl Iterator<Item = PageId> {
     blocks.iter().filter_map(|b| match b.kind {
         Kind::Page(id) => Some(id),
         _ => None,
     })
 }
 
-/// The way to a page from the first one, through the saved pages. One that
-/// no page leads to any more is taken to be in the first one.
+/// The way to a page from one that is in no other, through the saved pages.
+/// One that no page leads to any more is in no other. In place of one that is
+/// not there it is the way home.
 pub fn find(id: PageId) -> Path {
-    let first = Path::to(PageId::FIRST);
-    let mut seen = HashSet::from([PageId::FIRST]);
-    let mut paths = vec![first.clone()];
+    let mut paths: Vec<Path> = separate().into_iter().map(Path::to).collect();
+    let mut seen: HashSet<PageId> = paths.iter().map(Path::page).collect();
     while let Some(path) = paths.pop() {
         if path.page() == id {
             return path;
@@ -208,7 +318,8 @@ pub fn find(id: PageId) -> Path {
         let blocks = saved.and_then(|saved| store::load(&saved)).unwrap_or_default().1;
         paths.extend(links(&blocks).filter(|&id| seen.insert(id)).map(|id| path.clone().then(id)));
     }
-    if exists(id) { first.then(id) } else { first }
+    // The address without a page is that of the first one, removed or not.
+    if exists(id) && id != PageId::FIRST { Path::to(id) } else { home() }
 }
 
 /// The way to the page the app starts with: the one the browser's address
@@ -220,7 +331,7 @@ pub fn start() -> Path {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn start() -> Path {
-    Path::to(PageId::FIRST)
+    home()
 }
 
 /// Has the browser go back or forward.
@@ -256,6 +367,37 @@ mod tests {
         assert_eq!(path.clone().then(c), path, "a page can lead to itself");
         assert_eq!(path.then(b), Path::to(a).then(b));
         assert_eq!(Path::to(a).then(b).then(a), Path::to(a));
+    }
+
+    #[test]
+    fn a_copy_has_copies_of_what_is_in_it() {
+        let [top, a, b] = [1, 2, 3].map(PageId);
+        let save = |id: PageId, title: &str, inner: &[PageId]| {
+            let blocks: Vec<Block> = inner.iter().map(|&id| Block::new(Kind::Page(id), RichText::default())).collect();
+            keep(&name(id), &store::save(&Page { title: title.into(), ..Page::default() }, &blocks));
+        };
+        save(top, "top", &[a]);
+        save(a, "a", &[b, top]);
+        save(b, "b", &[a]);
+        let copy = copy(a, &[top], 2);
+        assert_eq!(saved_page(copy).title, "a (copy)");
+        let inner = |id: PageId| links(Closed::read(id).ed.blocks()).collect::<Vec<_>>();
+        let [b2, up] = inner(copy)[..] else { panic!("both links") };
+        assert!(up == top && ![a, b, top, copy].contains(&b2), "a page of its own in it, and the way up");
+        assert_eq!((saved_page(b2).title.as_str(), inner(b2)), ("b", vec![copy]));
+        assert_eq!(inner(a), [b, top], "what was copied is as it was");
+    }
+
+    #[test]
+    fn separate_pages_are_found() {
+        let [a, b] = [1, 2].map(PageId);
+        make_separate(a);
+        make_separate(b);
+        assert_eq!(separate(), [PageId::FIRST, a, b]);
+        assert_eq!(find(b), Path::to(b));
+        make(PageId(3));
+        assert_eq!(find(PageId(3)), Path::to(PageId(3)), "one that nothing leads to");
+        assert_eq!(find(PageId(4)), Path::to(PageId::FIRST), "one that is not there");
     }
 
     #[test]

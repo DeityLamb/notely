@@ -35,17 +35,17 @@ impl Fade for El {
 }
 
 pub trait Slide {
-    /// Slides in from the right edge, and out over it.
-    fn slide(self) -> Self;
+    /// Slides in from an edge, and out over it.
+    fn slide(self, from: Edge) -> Self;
 }
 
 impl Slide for El {
-    fn slide(self) -> El {
+    fn slide(self, from: Edge) -> El {
         // Nearly there at once, then settling; and out ever faster.
         let enter = Curve::tween(SLIDE.0, Easing::ENTER);
         let exit = Curve::tween(SLIDE.1, Easing::EXIT);
         // Whole until it is out of sight.
-        self.transition(Transition::move_edge(Edge::Trailing).fade_last(0.01)).transition_motion(enter, exit)
+        self.transition(Transition::move_edge(from).fade_last(0.01)).transition_motion(enter, exit)
     }
 }
 
@@ -83,18 +83,24 @@ pub fn button(
     press: impl Fn(&mut Window, &mut Tx) + 'static,
 ) -> El {
     let name = name.into();
+    bare_button(key, name.clone(), press).hover_fill(pal.line).help(name).help_above()
+}
+
+/// The same without a tint and a tooltip, for one that says what it is.
+pub fn bare_button(
+    key: impl Into<String>,
+    name: impl Into<String>,
+    press: impl Fn(&mut Window, &mut Tx) + 'static,
+) -> El {
     el().key(key.into())
         .role("button")
-        .label(name.clone())
+        .label(name.into())
         .focusable(true)
         .preserve_focus_on_press(true)
         .center()
         .radius(5.0)
-        .hover_fill(pal.line)
         .cursor(Cursor::Pointer)
         .on_press(move |w: &mut Window, tx: &mut Tx| press(w, tx))
-        .help(name)
-        .help_above()
 }
 
 /// The plate of a popup: flat, with an outline.

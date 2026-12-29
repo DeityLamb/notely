@@ -241,9 +241,10 @@ impl Doc {
     /// Selects as text the blocks selected as blocks, for commands that take
     /// a selection.
     pub(super) fn select_picked(&mut self) {
-        if let Some((a, b)) = self.picked {
-            let (lo, hi) = (a.min(b), a.max(b));
-            self.ed.set_selection(Selection { anchor: Pos::new(lo, 0), focus: Pos::new(hi, self.len(hi)) });
+        if let Some(blocks) = self.picked_blocks() {
+            let last = blocks.end - 1;
+            self.ed
+                .set_selection(Selection { anchor: Pos::new(blocks.start, 0), focus: Pos::new(last, self.len(last)) });
         }
     }
 
@@ -330,6 +331,11 @@ impl Doc {
 /// held with it make of it.
 pub fn digit(tx: &Tx) -> Option<usize> {
     format!("{:?}", tx.physical_key()?).strip_prefix("Digit")?.parse().ok()
+}
+
+/// Whether the key pressed is the one that is a backslash in most layouts.
+pub fn is_backslash(ev: &KeyEvent, tx: &Tx) -> bool {
+    ev.key == Key::Command('\\') || tx.physical_key().is_some_and(|key| format!("{key:?}") == "Backslash")
 }
 
 /// The letter or digit of a shortcut, wherever the keyboard's layout has it.

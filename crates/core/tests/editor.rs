@@ -696,6 +696,26 @@ fn every_command_is_one_undo_step() {
 }
 
 #[test]
+fn a_page_comes_and_goes_and_the_selection_stays() {
+    let mut e = editor("a\n- b\nc");
+    select(&mut e, (1, 0), (1, 0));
+    e.tab(false);
+    select(&mut e, (2, 1), (2, 1));
+    e.insert_page(1, 5, PageId(7));
+    assert_eq!(kinds(&e)[1], Kind::Page(PageId(7)));
+    assert_eq!((e.blocks()[1].indent, e.selection().focus), (1, Pos::new(3, 1)), "no deeper than it can be");
+    e.insert_page(99, 0, PageId(8));
+    assert_eq!(kinds(&e)[4], Kind::Page(PageId(8)));
+    e.remove_block(1);
+    assert_eq!((texts(&e), e.selection().focus), (vec!["a", "b", "c", ""], Pos::new(2, 1)));
+    e.remove_block(99);
+    e.undo();
+    e.undo();
+    e.undo();
+    assert_eq!(texts(&e), ["a", "b", "c"]);
+}
+
+#[test]
 fn redo_puts_the_caret_back_where_the_change_was() {
     let mut e = editor("one\ntwo\nthree");
     select(&mut e, (0, 3), (0, 3));

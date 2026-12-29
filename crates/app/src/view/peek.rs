@@ -1,7 +1,7 @@
 //! How the page peeked at is framed: over the right half of the other page or
 //! over its middle, under a bar with its buttons.
 
-use rune::{Color, El, Tx, el, row};
+use rune::{Color, Edge, El, Tx, el, row};
 
 use super::head::path;
 use crate::doc::Doc;
@@ -39,9 +39,19 @@ enum Kind {
     Whole,
 }
 
+/// Where the other page is: right of the sidebar, below the bar.
+#[derive(Clone, Copy)]
+pub struct Area {
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 /// The place of the page peeked at.
 pub struct Place {
     kind: Kind,
+    area: Area,
     left: f32,
     top: f32,
     pub width: f32,
@@ -55,17 +65,15 @@ impl Place {
     }
 }
 
-pub fn place(mode: Mode, (window, height): (f32, f32)) -> Place {
-    let half = (window / 2.0).round();
-    match mode {
-        _ if window < 2.0 * NARROWEST => Place { kind: Kind::Whole, left: 0.0, top: 0.0, width: window, height },
-        Mode::Side => Place { kind: Kind::Half, left: window - half, top: 0.0, width: half, height },
-        Mode::Center => {
-            let width = (window - 2.0 * AROUND).min(WIDEST);
-            let left = ((window - width) / 2.0).round();
-            Place { kind: Kind::Middle, left, top: AROUND, width, height: height - 2.0 * AROUND }
-        }
-    }
+pub fn place(mode: Mode, area: Area) -> Place {
+    let (kind, width, around) = match mode {
+        _ if area.width < 2.0 * NARROWEST => (Kind::Whole, area.width, 0.0),
+        Mode::Side => (Kind::Half, (area.width / 2.0).round(), 0.0),
+        Mode::Center => (Kind::Middle, (area.width - 2.0 * AROUND).min(WIDEST), AROUND),
+    };
+    let free = area.width - width;
+    let left = area.left + if kind == Kind::Middle { (free / 2.0).round() } else { free };
+    Place { kind, area, left, top: area.top + around, width, height: area.height - 2.0 * around }
 }
 
 /// Puts `page` into its place, over what darkens the other one if anything
@@ -77,17 +85,18 @@ pub fn frame(doc: &Doc, page: El, place: &Place, pal: &Palette) -> Vec<El> {
         .absolute(place.left, place.top)
         .h(place.height);
     match place.kind {
-        Kind::Half => vec![page.border_sides([0.0, 0.0, 0.0, 1.0], pal.line).slide()],
+        Kind::Half => vec![page.border_sides([0.0, 0.0, 0.0, 1.0], pal.line).slide(Edge::Trailing)],
         Kind::Middle => {
             let shade = el()
                 .key("peek-shade")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .absolute(place.area.left, place.area.top)
+                .size(place.area.width, place.area.height)
                 .fill(Color::srgb(0).alpha(SHADE))
                 .on_background_press(close)
                 .fade();
             vec![shade, page.clip_rounded(10.0).border(1.0, pal.line).fade()]
         }
-        Kind::Whole => vec![page.slide()],
+        Kind::Whole => vec![page.slide(Edge::Trailing)],
     }
 }
 
@@ -114,9 +123,10 @@ pub fn bar(w: &Window, doc: &Doc, place: &Place, pal: &Palette) -> El {
     let buttons = close_tool.map(|kind| tool(kind, false, pal, close).fade()).into_iter();
     let buttons = buttons.chain([tool(&FULL, false, pal, full).on_middle_press(full_tab)]).chain(switch);
     let taken = 3.0 * TOOL + 24.0;
-    row().key("peek-bar").w_full().h(BAR).shrink_by(0.0).px(8.0).gap(2.0).center_y().children(buttons).children(path(
+    row().key("peek-bar").w_full().h(BAR).shrink_by(0.0).px(8.0).gap(2.0).center_y().children(buttons).child(path(
         doc,
         place.width - taken,
+        0.0,
         pal,
     ))
 }

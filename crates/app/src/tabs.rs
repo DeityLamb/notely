@@ -81,6 +81,32 @@ impl Tabs {
         &mut self.all[self.shown]
     }
 
+    /// The ways to the pages of all tabs, also to those to go back to.
+    pub fn paths(&mut self) -> impl Iterator<Item = &mut Path> {
+        self.all.iter_mut().flat_map(|tab| [&mut tab.path].into_iter().chain(&mut tab.back).chain(&mut tab.forward))
+    }
+
+    /// A page was removed: its tabs show the one it was in, or `home`.
+    pub fn forget(&mut self, gone: PageId, home: &Path) {
+        for tab in &mut self.all {
+            tab.back.retain(|path| !path.has(gone));
+            tab.forward.retain(|path| !path.has(gone));
+            tab.peek = tab.peek.take().filter(|path| !path.has(gone));
+            if tab.path.has(gone) {
+                tab.path = tab.path.before(gone).unwrap_or_else(|| home.clone());
+                tab.page = pages::saved_page(tab.path.page());
+            }
+            // No step leads to the page that is shown, or twice to one.
+            for steps in [&mut tab.back, &mut tab.forward] {
+                steps.dedup();
+                while steps.last() == Some(&tab.path) {
+                    steps.pop();
+                }
+            }
+        }
+        self.closed.retain(|(_, tab)| !tab.path.has(gone));
+    }
+
     /// Adds a tab after the others, which is not shown yet. Gives its id.
     pub fn add(&mut self, path: Path) -> u32 {
         self.last += 1;
@@ -226,6 +252,19 @@ mod tests {
         assert_eq!((tabs.reopen(), order(&tabs), tabs.shown().id), (Some(b), vec![b, c], c));
         assert_eq!((tabs.reopen(), order(&tabs), tabs.shown().id), (Some(0), vec![0, b, c], c));
         assert_eq!(tabs.reopen(), None);
+    }
+
+    #[test]
+    fn tabs_of_a_removed_page_go_up() {
+        let mut tabs = Tabs::new(Path::to(A));
+        to(tabs.shown_mut(), B);
+        to(tabs.shown_mut(), C);
+        let other = tabs.add(Path::to(B));
+        tabs.forget(B, &Path::to(C));
+        assert_eq!(tabs.shown().path, Path::to(A));
+        assert!(!tabs.shown().can_go(false), "it is not gone back to from itself");
+        tabs.show(other);
+        assert_eq!(tabs.shown().path, Path::to(C), "home, from one in no other");
     }
 
     #[test]

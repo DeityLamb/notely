@@ -91,8 +91,8 @@ impl Doc {
 
     /// Deletes the selection that the invisible field stands for.
     pub(super) fn delete_selected(&mut self, tx: &mut Tx) {
-        match self.picked {
-            Some((a, b)) => self.edit(tx, |ed| ed.delete_blocks(a.min(b)..a.max(b) + 1)),
+        match self.picked_blocks() {
+            Some(blocks) => self.edit(tx, |ed| ed.delete_blocks(blocks)),
             None => self.edit(tx, Editor::delete_selection),
         }
         tx.announce("Selection deleted", LiveRegion::Polite);
@@ -112,8 +112,8 @@ impl Doc {
 
     /// What Copy puts on the clipboard: Markdown.
     pub(super) fn markdown(&self) -> String {
-        self.pages.with_titles(match self.picked {
-            Some((a, b)) => markdown::serialize(&self.ed.blocks()[a.min(b)..=a.max(b)]),
+        self.pages.with_titles(match self.picked_blocks() {
+            Some(blocks) => markdown::serialize(&self.ed.blocks()[blocks]),
             None => self.ed.selection_markdown(),
         })
     }

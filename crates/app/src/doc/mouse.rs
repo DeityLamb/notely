@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use notely_core::{Editor, Pos, Selection};
+use notely_core::{Editor, Kind, PageId, Pos, Selection};
 use rune::{Drag, ElementInfo, Phase, TextSelection, Tx};
 
 use super::Doc;
@@ -12,7 +12,7 @@ use crate::window::Window;
 /// Seconds a tap waits, to see whether it was the start of a swipe.
 const TAP: f64 = 0.06;
 /// How far the pointer moves, in points, before a press is a drag.
-const DRAG: f32 = 4.0;
+pub const DRAG: f32 = 4.0;
 /// How near the edge of the window a drag scrolls, and how fast at most.
 const EDGE: f32 = 24.0;
 const EDGE_SPEED: f32 = 16.0;
@@ -22,8 +22,19 @@ pub struct Moving {
     pub blocks: Range<usize>,
     /// The block they would be dropped in front of.
     pub to: usize,
-    /// Where the pointer is, in the window.
+    /// Where the pointer is, in the window, and where it took them.
     pub pointer: [f32; 2],
+    start: [f32; 2],
+    /// Where the first of them was then, once that is known.
+    first: Option<[f32; 4]>,
+}
+
+impl Moving {
+    /// Where they are now, held by the pointer, and how wide they are.
+    pub fn place(&self) -> Option<([f32; 2], f32)> {
+        let [x, y, width, _] = self.first?;
+        Some(([x + self.pointer[0] - self.start[0], y + self.pointer[1] - self.start[1]], width))
+    }
 }
 
 /// A box drawn beside the text, which selects the blocks it touches: where
@@ -100,7 +111,7 @@ impl Doc {
             Phase::Move if self.marquee.is_none() && d.dx.hypot(d.dy) < DRAG => {}
             Phase::Move => {
                 let from = [pointer[0] - d.dx, pointer[1] - d.dy];
-                self.scroll_at_edge(pointer[1], tx);
+                scroll_at_edge(self.key_of("scroll"), self.viewport, pointer[1], tx);
                 let pane = self.pane;
                 tx.read_elements(move |w: &mut Window, all, tx| {
                     pane.run(w, tx, |s, tx| s.draw_box(from, pointer, all, tx));
@@ -174,15 +185,12 @@ impl Doc {
             Phase::Move => {
                 if self.moving.is_none() {
                     // A handle inside a selection of several blocks takes them all.
-                    let sel = self.ed.selection();
-                    let (a, b) =
-                        self.picked.map_or((sel.start().block, sel.end().block), |(a, b)| (a.min(b), a.max(b)));
-                    let several = a != b || self.picked.is_some();
-                    let all = several && (a..=b).contains(&i);
-                    let blocks = if all { self.ed.with_nested(a..b + 1) } else { self.ed.subtree(i) };
-                    self.moving = Some(Moving { blocks, to: i, pointer });
+                    let all = self.selected_blocks();
+                    let blocks = if all.contains(&i) { self.ed.with_nested(all) } else { self.ed.subtree(i) };
+                    let start = [pointer[0] - d.dx, pointer[1] - d.dy];
+                    self.moving = Some(Moving { blocks, to: i, pointer, start, first: None });
                 }
-                self.scroll_at_edge(pointer[1], tx);
+                scroll_at_edge(self.key_of("scroll"), self.viewport, pointer[1], tx);
                 let pane = self.pane;
                 tx.read_elements(move |w: &mut Window, all, tx| {
                     pane.run(w, tx, |s, _| s.carry_to(pointer, all));
@@ -212,28 +220,58 @@ impl Doc {
         }
     }
 
-    /// The blocks being dragged are at `pointer`.
-    fn carry_to(&mut self, pointer: [f32; 2], all: &[ElementInfo]) {
-        let to = rows(self, all).filter(|(_, [_, top, _, h])| top + h / 2.0 < pointer[1]).count();
-        if let Some(moving) = &mut self.moving {
-            (moving.to, moving.pointer) = (to, pointer);
+    /// A click on one of several selected blocks does what it does on the block
+    /// alone.
+    pub fn click_selected(&mut self, id: u32, d: &Drag, tx: &mut Tx) {
+        let Some(i) = self.index(id) else { return };
+        match self.ed.blocks()[i].kind {
+            Kind::Page(page) => self.open_page(page, tx.mods()),
+            Kind::Math => self.open_math(i, tx),
+            _ => self.click_beside(d.window_point(), d.press_mods().shift, tx),
         }
     }
 
-    /// A drag at or past the top or bottom edge scrolls that way.
-    fn scroll_at_edge(&mut self, y: f32, tx: &mut Tx) {
-        let [_, top, _, h] = self.viewport;
-        let push = (y - (top + h - EDGE)).max(0.0) - (top + EDGE - y).max(0.0);
-        if push != 0.0 && h > 0.0 {
-            let step = push.clamp(-EDGE_SPEED, EDGE_SPEED);
-            let scroll = self.key_of("scroll");
-            tx.read_scroll_offset(scroll.clone(), move |_: &mut Window, at, tx| {
-                if let Some(at) = at {
-                    tx.scroll_to_y(scroll.clone(), at.offset[1] + step);
-                }
-            });
-            tx.drag_repeat_next_frame();
+    /// The page a block leads to, if it is that block alone that its handle
+    /// moves.
+    pub fn lone_page(&self, id: u32) -> Option<PageId> {
+        let i = self.index(id)?;
+        let alone = match &self.moving {
+            Some(moving) => moving.blocks == (i..i + 1),
+            None => self.ed.subtree(i) == (i..i + 1),
+        };
+        match self.ed.blocks()[i].kind {
+            Kind::Page(page) if alone => Some(page),
+            _ => None,
         }
+    }
+
+    /// The blocks being dragged are at `pointer`.
+    fn carry_to(&mut self, pointer: [f32; 2], all: &[ElementInfo]) {
+        let to = self.block_below(pointer[1], all);
+        let at = |first: usize| rows(self, all).find(|(i, _)| *i == first).map(|(_, rect)| rect);
+        let first = self.moving.as_ref().and_then(|moving| moving.first.or_else(|| at(moving.blocks.start)));
+        if let Some(moving) = &mut self.moving {
+            (moving.to, moving.pointer, moving.first) = (to, pointer, first);
+        }
+    }
+
+    /// The index of the block that is below a height of the window.
+    pub fn block_below(&self, y: f32, all: &[ElementInfo]) -> usize {
+        rows(self, all).filter(|(_, [_, top, _, h])| top + h / 2.0 < y).count()
+    }
+}
+
+/// A drag at or past the top or bottom edge of what scrolls does that.
+pub fn scroll_at_edge(key: String, [_, top, _, h]: [f32; 4], y: f32, tx: &mut Tx) {
+    let push = (y - (top + h - EDGE)).max(0.0) - (top + EDGE - y).max(0.0);
+    if push != 0.0 && h > 0.0 {
+        let step = push.clamp(-EDGE_SPEED, EDGE_SPEED);
+        tx.read_scroll_offset(key.clone(), move |_: &mut Window, at, tx| {
+            if let Some(at) = at {
+                tx.scroll_to_y(key.clone(), at.offset[1] + step);
+            }
+        });
+        tx.drag_repeat_next_frame();
     }
 }
 

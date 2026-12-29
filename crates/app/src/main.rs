@@ -8,11 +8,14 @@ mod colors;
 mod doc;
 mod emoji;
 mod icons;
+mod manage;
 mod math;
+mod moves;
 mod pages;
 mod popups;
 #[cfg(feature = "probe")]
 mod probe;
+mod sidebar;
 mod storage;
 mod tabs;
 mod theme;

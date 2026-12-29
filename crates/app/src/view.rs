@@ -4,23 +4,27 @@
 mod bar;
 mod blocks;
 mod code;
+mod drags;
 mod formula;
 mod head;
 mod peek;
+mod side;
 
-use rune::{Color, Cx, El, HelpLook, Side, Transition, col, el, text_input};
+use rune::{Color, Cx, El, HelpLook, Side, Transition, col, el, row, text_input};
 
 pub use bar::{HEIGHT as BAR, tab_key};
 pub use formula::MATH_SIZE;
+pub use side::{LIST as SIDEBAR_LIST, group_key, line_key};
 
 use crate::doc::Doc;
 use crate::emoji;
 use crate::popups::{self, Picker};
 use crate::theme::{Palette, label};
-use crate::ui::Scroll;
+use crate::ui::{Scroll, TOOL};
 use crate::window::Window;
 use blocks::document;
-use head::{covers, head, path};
+use head::{PATH_HEIGHT, PATH_PAD, covers, head, path};
+use peek::Area;
 
 /// Widest the text column is, and the space beside it; the left one holds
 /// the block handles.
@@ -46,13 +50,37 @@ pub fn view(w: &Window, cx: &mut Cx<Window>) -> El {
     // What fades says so: text is there at once.
     cx.default_transition(Transition::none());
 
-    let bar = bar::bar(w, cx, pal);
-    let (width, height) = cx.window_size();
-    let height = if bar.is_some() { height - BAR } else { height };
-    let peek = w.peek.as_ref().map(|doc| (doc, peek::place(w.mode, (width, height))));
-    let main = editor(&w.page, width, None, cx, pal);
+    let (window, height) = cx.window_size();
+    let touch = cx.hover_none();
+    let over_page = side::is_over(window);
+    w.sidebar.narrow.set(over_page);
+    let sidebar = w.sidebar.is_shown().then(|| side::side(w, height, touch, pal));
+    let (docked, drawer) = if over_page { (None, sidebar) } else { (sidebar, None) };
+    // Its button is always in the corner of the window, over what is there.
+    let corner = cx.chrome_insets().leading + PATH_PAD;
+    let toggle = side::toggle(w, pal).absolute(corner, (PATH_HEIGHT - TOOL) / 2.0);
+    let room = if docked.is_some() { 0.0 } else { corner + TOOL };
+
+    let left = if docked.is_some() { side::WIDTH } else { 0.0 };
+    let bar = bar::bar(w, window - left, room, cx, pal);
+    let (top, room) = if bar.is_some() { (BAR, 0.0) } else { (0.0, room - if room > 0.0 { PATH_PAD } else { 0.0 }) };
+    let area = Area { left, top, width: window - left, height: height - top };
+    let peek = w.peek.as_ref().map(|doc| (doc, peek::place(w.mode, area)));
+    let main = editor(&w.page, area.width, path(&w.page, area.width, room, pal), cx, pal).h(area.height);
     // Under another page it is only a picture.
     let main = if peek.as_ref().is_some_and(|(_, place)| place.is_modal()) { main.inert() } else { main };
+    let content = col().key("content").w(area.width).h(height).shrink_by(0.0).children(bar).child(main);
+    // The button is over the sidebar in either place, but under a page that
+    // covers the one it is beside.
+    let (toggle, last) = if drawer.is_some() { (None, Some(toggle)) } else { (Some(toggle), None) };
+    let mut body = row().key("body").w_full().h(height).children(docked).child(content).children(toggle);
+    if let Some((doc, place)) = &peek {
+        let page = editor(doc, place.width, peek::bar(w, doc, place, pal), cx, pal);
+        body = body.children(peek::frame(doc, page, place, pal));
+    }
+    if let Some(sidebar) = drawer {
+        body = body.child(side::shade()).child(sidebar.absolute(0.0, 0.0)).children(last);
+    }
     let mut root = col()
         .key("root")
         .w_full()
@@ -75,22 +103,17 @@ pub fn view(w: &Window, cx: &mut Cx<Window>) -> El {
             }
         })
         .on_button(|w: &mut Window, button, tx| w.mouse_button(button, tx))
-        .children(bar);
-    let mut pages = col().key("pages").w_full().h(height).child(main);
-    if let Some((doc, place)) = &peek {
-        let page = editor(doc, place.width, Some(peek::bar(w, doc, place, pal)), cx, pal);
-        pages = pages.children(peek::frame(doc, page, place, pal));
-    }
-    root = root.child(pages);
+        .child(body);
     for doc in std::iter::once(&w.page).chain(&w.peek) {
         root = root.children(over(doc, cx, pal));
     }
-    root
+    let removed = w.removed.as_ref().map(|removed| side::removed(removed, window, pal));
+    root.children(side::menu(w, pal)).children(removed).children(drags::page_ghost(w, pal))
 }
 
-/// A page with everything that is part of it, `width` wide, under a bar of
-/// its own or the way to it.
-fn editor(s: &Doc, width: f32, bar: Option<El>, cx: &mut Cx<Window>, pal: &Palette) -> El {
+/// A page with everything that is part of it, `width` wide, under a bar that
+/// stays when it is scrolled.
+fn editor(s: &Doc, width: f32, bar: El, cx: &mut Cx<Window>, pal: &Palette) -> El {
     let pane = s.pane;
     let page =
         col().key(s.key_of("page")).w_full().min_h_frac(1.0).child(head(s, pal)).child(document(s, width, cx, pal));
@@ -114,12 +137,13 @@ fn editor(s: &Doc, width: f32, bar: Option<El>, cx: &mut Cx<Window>, pal: &Palet
     col()
         .key(s.key_of("editor"))
         .w(width)
+        .shrink_by(0.0)
         .h_full()
         .fill(pal.bg)
         // Behind everything in it: a press on nothing does not get to the
         // page under this one.
         .child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_background_press(|_: &mut Window| {}))
-        .children(bar.or_else(|| path(s, width, pal)))
+        .child(bar)
         .child(scroll)
         .children(held(s))
 }
@@ -141,8 +165,8 @@ fn over(s: &Doc, cx: &mut Cx<Window>, pal: &Palette) -> Vec<El> {
         popups::math_editor(s, pal),
         colors,
         picker,
-        blocks::marquee(s, pal),
-        blocks::ghost(s, pal),
+        drags::marquee(s, pal),
+        drags::blocks_ghost(s, cx.env().scale, pal),
     ];
     all.into_iter().flatten().collect()
 }
@@ -179,6 +203,7 @@ mod tests {
 
     use super::*;
     use crate::pages::Path;
+    use crate::sidebar::Group;
     use crate::tabs::Tabs;
     use crate::window::{Ask, Mode};
 
@@ -191,7 +216,7 @@ mod tests {
         let mut app = Runtime::new(window, view, (900.0, 700.0), Env::default());
         app.enable_key_warnings();
         let mut time = 0.0;
-        let mut check = |change: fn(&mut Window, &mut Tx), what: &str| {
+        let mut check = |change: &dyn Fn(&mut Window, &mut Tx), what: &str| {
             app.update(change);
             // What opens is measured in one frame and drawn in the next.
             for _ in 0..3 {
@@ -200,13 +225,22 @@ mod tests {
                 assert_eq!(app.key_warnings(), Some(&[][..]), "{what}");
             }
         };
-        check(|_, _| {}, "the page");
-        check(|w, tx| emoji::picker::toggle(&mut w.page, tx), "the emoji picker");
-        check(|w, _| w.page.picker = Some(Picker::Cover), "the covers");
-        check(|w, tx| w.ask(Ask::Peek(PageId(1)), tx), "a page over half of it");
-        check(|w, _| w.mode = Mode::Center, "a page over its middle");
-        check(|w, tx| w.ask(Ask::Close, tx), "the page again");
-        check(|w, tx| (0..3).for_each(|_| w.new_tab(tx)), "some tabs");
-        check(|w, tx| (0..60).for_each(|_| w.new_tab(tx)), "too many of them");
+        check(&|_, _| {}, "the page");
+        check(&|w, tx| emoji::picker::toggle(&mut w.page, tx), "the emoji picker");
+        check(&|w, _| w.page.picker = Some(Picker::Cover), "the covers");
+        check(&|w, tx| w.ask(Ask::Peek(PageId(1)), tx), "a page over half of it");
+        check(&|w, _| w.mode = Mode::Center, "a page over its middle");
+        check(&|w, tx| w.ask(Ask::Close, tx), "the page again");
+        check(&Window::toggle_sidebar, "the sidebar");
+        let home = (Group::Pages, Path::to(PageId::FIRST));
+        let line = home.clone();
+        check(&|w, _| w.open_page_menu(line.clone(), None), "the menu of a page");
+        let line = home.clone();
+        check(&|w, tx| w.start_renaming(line.clone(), tx), "a page that is renamed");
+        check(&|w, tx| w.duplicate(&home, tx), "a copy");
+        check(&|w, tx| w.toggle_favorite(PageId::FIRST, tx), "a favorite");
+        check(&|w, tx| w.remove(&home, tx), "a page removed");
+        check(&|w, tx| (0..3).for_each(|_| w.new_tab(tx)), "some tabs");
+        check(&|w, tx| (0..60).for_each(|_| w.new_tab(tx)), "too many of them");
     }
 }
