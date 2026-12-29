@@ -180,7 +180,7 @@ buttons in its corner close it (Esc), open it in full (Ctrl+Enter), and move it
 between that half (side peek) and the middle (center peek, which a click
 outside closes). Where it was last is remembered. In a narrow window it covers
 the page. A page inside it opens in full with a click, and in its place with
-Alt+click.
+Alt+click; then the way back is beside the buttons.
 
 The sidebar lists all pages, as they are in each other, and above them the
 favorites, if there are any. The button at the top left, or Ctrl+\, shows and

@@ -46,9 +46,7 @@ pub fn is_over(window: f32) -> bool {
 /// The button that shows and hides it. It is in the corner of the window, and
 /// stays there.
 pub fn toggle(w: &Window, pal: &Palette) -> El {
-    let shown = w.sidebar.is_shown();
-    let pal = if shown { &pal.sidebar() } else { pal };
-    tool(&TOGGLE, false, pal, Window::toggle_sidebar).expanded(shown).focus_ring(2.0, 1.0, pal.accent)
+    tool(&TOGGLE, false, pal, Window::toggle_sidebar).expanded(w.sidebar.is_shown())
 }
 
 /// `touch` is for a pointer that cannot hover: then nothing waits for that.
@@ -78,7 +76,7 @@ fn wide_button(
     pal: &Palette,
     press: impl Fn(&mut Window, &mut Tx) + 'static,
 ) -> El {
-    bare_button(key, name, press).hover_fill(pal.line).focus_ring(2.0, 1.0, pal.accent).w_full().shrink_by(0.0)
+    bare_button(key, name, press).hover_fill(pal.line).w_full().shrink_by(0.0)
 }
 
 fn new_page(pal: &Palette) -> El {

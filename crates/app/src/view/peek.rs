@@ -104,7 +104,7 @@ fn close(w: &mut Window, tx: &mut Tx) {
     w.ask(Ask::Close, tx);
 }
 
-/// The buttons, and the way within what was peeked at.
+/// The buttons, and after going on from what was peeked at, the way back.
 pub fn bar(w: &Window, doc: &Doc, place: &Place, pal: &Palette) -> El {
     let full_tab = |w: &mut Window, tx: &mut Tx| w.ask(Ask::FullTab(tx.mods().shift), tx);
     let full = move |w: &mut Window, tx: &mut Tx| if tx.mods().cmd { full_tab(w, tx) } else { w.ask(Ask::Full, tx) };
@@ -123,10 +123,6 @@ pub fn bar(w: &Window, doc: &Doc, place: &Place, pal: &Palette) -> El {
     let buttons = close_tool.map(|kind| tool(kind, false, pal, close).fade()).into_iter();
     let buttons = buttons.chain([tool(&FULL, false, pal, full).on_middle_press(full_tab)]).chain(switch);
     let taken = 3.0 * TOOL + 24.0;
-    row().key("peek-bar").w_full().h(BAR).shrink_by(0.0).px(8.0).gap(2.0).center_y().children(buttons).child(path(
-        doc,
-        place.width - taken,
-        0.0,
-        pal,
-    ))
+    let way = doc.pages.path.parent().map(|_| path(doc, place.width - taken, 0.0, pal));
+    row().key("peek-bar").w_full().h(BAR).shrink_by(0.0).px(8.0).gap(2.0).center_y().children(buttons).children(way)
 }

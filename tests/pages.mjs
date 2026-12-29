@@ -238,6 +238,12 @@ test(
     await sleep(300);
     const after = await app.box('task');
     check('exactly where it was', `${after}` === `${before}`, [before, after]);
+    /** What each bar with the way to a page says. */
+    const ways = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('[data-rune-a11y] [aria-label="Path"]')].map(way => way.textContent.trim()),
+      );
+    check('its bar does not repeat its title', (await ways()).join() === 'Outside', await ways());
     await app.shot('side');
 
     await page.mouse.click(1200, 20);
@@ -285,6 +291,8 @@ test(
     await isPeeking('Inside');
     await altClick('Deepest, page', 30);
     check('Alt+click on a page in it opens that in its place', await isPeeking('Deepest'), await peeked());
+    check('and its bar has the way back', (await ways()).sort().join() === 'Inside,Outside', await ways());
+    await app.shot('deeper');
     await app.key('Alt+ArrowLeft');
     check('Alt+Left goes back in it', await isPeeking('Inside'), await peeked());
 

@@ -179,20 +179,11 @@ impl Palette {
         }
     }
 
-    /// The colours on the sidebar, which is the same blue in the light and in
-    /// the dark. It takes dark text: white is too faint on it to read.
+    /// The colours on the sidebar, which stands out a little from the page.
+    /// Its lines are lit with `line`.
     pub fn sidebar(&self) -> Self {
-        let ink = hex(0x0f_14_17);
-        Palette {
-            bg: hex(0x25_96_be),
-            line: hex(0x4f_b1_d4),
-            fg: ink,
-            muted: hex(0x14_22_29),
-            faint: hex(0x14_22_29),
-            accent: ink,
-            select: Color::srgba(0xff_ff_ff_66),
-            ..*self
-        }
+        let (bg, line) = if self.dark { (0x20_20_20, 0x2f_2f_2d) } else { (0xf7_f6_f3, 0xeb_e9_e4) };
+        Palette { bg: hex(bg), line: hex(line), ..*self }
     }
 }
 

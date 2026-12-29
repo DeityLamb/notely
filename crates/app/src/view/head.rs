@@ -11,7 +11,7 @@ use crate::pages::shown_title;
 use crate::popups::Picker;
 use crate::theme::{self, Palette, label};
 use crate::ui::{button, close_outside, popup};
-use crate::window::Window;
+use crate::window::{Pane, Window};
 
 /// Height of the bar with the way to a page.
 pub const PATH_HEIGHT: f32 = 40.0;
@@ -26,7 +26,8 @@ const ICON_SIZE: f32 = 64.0;
 const ICON_BOX: f32 = 78.0;
 
 /// The way to a page: those it is in, to go back to, of many the first and the
-/// last ones, and itself. There is `room` before it.
+/// last ones, and itself, unless it is peeked at: then its title is just below.
+/// There is `room` before it.
 pub fn path(s: &Doc, width: f32, room: f32, pal: &Palette) -> El {
     const ICON: f32 = 15.0;
     /// Beside each title: its icon, the space around both, and the slash.
@@ -34,7 +35,8 @@ pub fn path(s: &Doc, width: f32, room: f32, pal: &Palette) -> El {
     let above = s.pages.path.above();
     let width = width - room;
     let hidden = if above.len() > 4 { 1..above.len() - 2 } else { 0..0 };
-    let shown = (above.len() - hidden.len() + 1) as f32;
+    let itself = s.pane == Pane::Main;
+    let shown = (above.len() - hidden.len() + usize::from(itself)) as f32;
     let widest = ((width - 2.0 * PATH_PAD) / shown - BESIDE).clamp(0.0, 180.0);
     let small = |s: &str, color: Color| text(s.to_owned()).font(label(13.5)).color(color);
     let named = |page: Option<&Page>, title: &str, color: Color| {
@@ -46,20 +48,28 @@ pub fn path(s: &Doc, width: f32, room: f32, pal: &Palette) -> El {
     let bar = row().key(s.key_of("path")).role("navigation").label("Path").w_full().h(PATH_HEIGHT).shrink_by(0.0);
     let mut bar = bar.pl(PATH_PAD + room).pr(PATH_PAD).gap(2.0).center_y();
     for (n, &id) in above.iter().enumerate() {
-        if hidden.contains(&n) {
-            if n == hidden.start {
-                bar = bar.child(small("…", pal.muted).px(6.0)).child(slash());
-            }
+        if hidden.contains(&n) && n != hidden.start {
+            continue;
+        }
+        if n > 0 {
+            bar = bar.child(slash());
+        }
+        if n == hidden.start && !hidden.is_empty() {
+            bar = bar.child(small("…", pal.muted).px(6.0));
             continue;
         }
         let title = s.pages.title(id);
         let link = button(s.key_of(&format!("path{id}")), title, pal, s.pane.on(move |s, tx| s.go_up(id, tx.mods())))
             .role("link")
             .on_middle_press(s.pane.on(move |s, tx| s.go_up(id, Mods { cmd: true, ..tx.mods() })));
-        bar = bar.child(link.h(26.0).px(6.0).child(named(s.pages.get(id), title, pal.muted))).child(slash());
+        bar = bar.child(link.h(26.0).px(6.0).child(named(s.pages.get(id), title, pal.muted)));
     }
-    let page = s.ed.page();
-    bar.child(named(Some(page), shown_title(page), pal.fg).px(6.0))
+    if itself {
+        let page = s.ed.page();
+        bar = bar.children((!above.is_empty()).then(slash));
+        bar = bar.child(named(Some(page), shown_title(page), pal.fg).px(6.0));
+    }
+    bar
 }
 
 /// The icon of a page beside its title, or a sheet of paper if it has none.
