@@ -178,7 +178,19 @@ test('slash', doc('T' + PLAIN, 'p00\t\t', 'p00\tafter\t'), async (app, check) =>
   await app.type('a/b /zzz');
   check('no menu inside a word or without a match', !(await app.has('listbox')));
 
+  await app.key('Backspace', 'Backspace', 'Backspace');
+  check('it is back when what matches nothing is deleted', await app.has('listbox', 'Block types'));
+  await app.key('Backspace');
+  check('and gone with the slash', !(await app.has('listbox')));
+  await app.type('/zzz');
   await app.key('Enter');
+  s = await app.state();
+  check(
+    'Enter without a match is a new line',
+    s.blocks[3] === 'Todo|0|a/b /zzz' && s.blocks[4] === 'Todo|0|',
+    s.blocks,
+  );
+
   await app.type('/');
   await app.key('Escape');
   await app.key('Enter');
@@ -346,9 +358,13 @@ test('handles', BASIC, async (app, check) => {
   await sleep(250);
   await app.page.mouse.click(x - 33, y);
   await sleep(200);
+  check('+ opens the menu', await app.has('listbox', 'Block types'));
+  await app.shot('plus');
+  await app.type('quo');
+  await app.key('Enter');
   await app.type('new');
   s = await app.state();
-  check('+ adds a block below', s.blocks[2] === 'Paragraph|0|new', s.blocks);
+  check('for a block it adds below', s.blocks[2] === 'Quote|0|new', s.blocks);
 
   await sleep(1200);
   [x, y] = await app.at('uno', -26);

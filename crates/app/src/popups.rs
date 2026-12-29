@@ -50,7 +50,8 @@ const ITEMS: [(&str, &str, &str, Make); 12] = [
 pub struct Menu {
     /// Position of the `/` that opened the menu.
     at: Pos,
-    /// Indices into `ITEMS` matching what was typed after it.
+    /// Indices into `ITEMS` matching what was typed after it. Without any the
+    /// menu is not shown, but it waits for that text to be deleted.
     items: Vec<usize>,
     active: usize,
 }
@@ -145,6 +146,21 @@ pub fn openable(url: &str) -> Option<String> {
 // ---- state ----
 
 impl Doc {
+    /// The slash menu, while it is shown.
+    pub fn shown_menu(&self) -> Option<&Menu> {
+        self.menu.as_ref().filter(|menu| !menu.items.is_empty())
+    }
+
+    /// Starts a block below another one, and the menu to choose what it is.
+    pub fn add_block(&mut self, id: u32, tx: &mut Tx) {
+        let Some(i) = self.index(id) else { return };
+        self.edit(tx, |ed| {
+            ed.add_below(i);
+            ed.type_text("/");
+        });
+        self.open_menu();
+    }
+
     /// Opens the menu for a `/` just typed at the start of a word.
     pub fn open_menu(&mut self) {
         let p = self.ed.selection().focus;
@@ -155,11 +171,12 @@ impl Doc {
         let at = p.offset - 1;
         if !b.text.as_str()[..at].ends_with(|c: char| !c.is_whitespace()) {
             self.menu = Some(Menu { at: Pos::new(p.block, at), items: Vec::new(), active: 0 });
+            self.update_menu();
         }
     }
 
     /// Refilters the menu from the text after the `/`, closing it once the
-    /// caret leaves that text or nothing matches.
+    /// caret leaves that text.
     pub fn update_menu(&mut self) {
         let Some(menu) = &mut self.menu else { return };
         let s = self.ed.selection();
@@ -168,20 +185,18 @@ impl Doc {
             let q = b.text.as_str().get(menu.at.offset..s.focus.offset)?.strip_prefix('/')?;
             (inside && !q.contains(char::is_whitespace)).then(|| q.to_lowercase())
         });
-        let found = |q: String| {
-            (0..ITEMS.len()).filter(|&i| ITEMS[i].0.to_lowercase().contains(&q) || ITEMS[i].2.contains(&q)).collect()
-        };
-        menu.items = query.map(found).unwrap_or_default();
-        if menu.items.is_empty() {
+        let Some(q) = query else {
             self.menu = None;
-        } else {
-            menu.active = menu.active.min(menu.items.len() - 1);
-        }
+            return;
+        };
+        let matches = |&i: &usize| ITEMS[i].0.to_lowercase().contains(&q) || ITEMS[i].2.contains(&q);
+        menu.items = (0..ITEMS.len()).filter(matches).collect();
+        menu.active = menu.active.min(menu.items.len().saturating_sub(1));
     }
 
     /// Handles a key while the menu is open; true when the key was used.
     pub fn menu_key(&mut self, key: &Key, tx: &mut Tx) -> bool {
-        let Some(menu) = &mut self.menu else { return false };
+        let Some(menu) = self.menu.as_mut().filter(|menu| !menu.items.is_empty()) else { return false };
         let n = menu.items.len();
         match key {
             Key::Down => menu.active = (menu.active + 1) % n,
@@ -210,7 +225,7 @@ impl Doc {
     /// The pointer came onto a link, or left it.
     pub fn link_hover(&mut self, link: Option<(&str, [f32; 4])>, tx: &mut Tx) {
         let now = tx.clock();
-        let over = link.filter(|_| !tx.pressing() && self.menu.is_none()).and_then(|(link, rect)| {
+        let over = link.filter(|_| !tx.pressing() && self.shown_menu().is_none()).and_then(|(link, rect)| {
             let (span, url) = self.link_of(link)?;
             Some((span, url, rect))
         });
@@ -442,7 +457,7 @@ fn option(key: String, active: bool, pal: &Palette) -> El {
 }
 
 pub fn slash_menu(s: &Doc, cx: &mut Cx<Window>, pal: &Palette) -> Option<El> {
-    let menu = s.menu.as_ref()?;
+    let menu = s.shown_menu()?;
     let pane = s.pane;
     let caret = cx.caret(&format!("f{}", s.live?))?;
     let items = menu.items.iter().enumerate().map(|(n, &i)| {
@@ -482,7 +497,7 @@ const DONE: Tool = Tool::new("Done", &["Enter"], &icons::TICK);
 
 /// The formatting toolbar, over selected text.
 pub fn toolbar(s: &Doc, cx: &mut Cx<Window>, pal: &Palette) -> Option<El> {
-    let busy = s.selecting || s.menu.is_some() || s.picked.is_some() || s.link.is_open() || s.moving.is_some();
+    let busy = s.selecting || s.shown_menu().is_some() || s.picked.is_some() || s.link.is_open() || s.moving.is_some();
     if busy || !s.ed.has_rich_selection() {
         return None;
     }

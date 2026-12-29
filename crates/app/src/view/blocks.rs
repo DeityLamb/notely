@@ -105,7 +105,7 @@ pub fn document(s: &Doc, width: f32, cx: &mut Cx<Window>, pal: &Palette) -> El {
             let picked = s.picked.is_some_and(|(a, z)| (a.min(z)..=a.max(z)).contains(&i));
             // A page can go from one pane to the other.
             let page = (pane, linked_page(s, b).cloned());
-            let hot = on(s.hot).then_some((s.typing, s.menu.is_some(), s.selecting));
+            let hot = on(s.hot).then_some((s.typing, s.shown_menu().is_some(), s.selecting));
             rune::memo(
                 format!("w{id}"),
                 (b.rev, i == 0, number, pal.dark, picked, across.contains(&i), hot, (drag, open, math, page)),
@@ -237,7 +237,7 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) 
             row_ = row_.child(drop_bar(pal));
         }
     }
-    let busy = s.typing || s.menu.is_some() || s.selecting || matches!(s.link, LinkUi::Edit { .. });
+    let busy = s.typing || s.shown_menu().is_some() || s.selecting || matches!(s.link, LinkUi::Edit { .. });
     if s.hot == Some(id) && !busy {
         let middle = match b.kind {
             Kind::Divider => BODY / 2.0,
@@ -269,11 +269,7 @@ fn handles(pane: Pane, id: u32, pal: &Palette) -> El {
         .child(icon(&icons::PLUS, 16.0).color(pal.faint))
         .help("Add a block below")
         .help_above()
-        .on_background_press(pane.on(move |s, tx| {
-            if let Some(i) = s.index(id) {
-                s.edit(tx, |ed| ed.add_below(i));
-            }
-        }));
+        .on_background_press(pane.on(move |s, tx| s.add_block(id, tx)));
     let grip = el()
         .key(format!("grip{id}"))
         .size(GRIP_WIDTH, HANDLE_HEIGHT)
@@ -404,7 +400,7 @@ pub fn lines(s: &Doc, i: usize, pal: &Palette) -> El {
         .on_input_key(pane.on_with(Doc::key))
         .on_input_paste(pane.on_with(Doc::paste))
         .on_input_copy(move |w: &mut Window, _, _| pane.doc(w).and_then(Doc::copy));
-    if let Some(menu) = &s.menu {
+    if let Some(menu) = s.shown_menu() {
         field = field.controls(s.key_of("slash-menu")).active_descendant(menu.active_key());
     }
     if let Some(linked) = linked {
