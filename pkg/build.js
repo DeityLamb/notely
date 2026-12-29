@@ -1,10 +1,10 @@
 self.BUILD = {
-  "version": "febd233a4aa115e2",
+  "version": "2731fe3cba9e5475",
   "files": {
     "start.js": "d69cafff201d23032d1d2a766dac974653beaeaec94922f7f667375941c04610",
     "": "302002eaef2241ec0247ba24147ea59b59ab5419927a416c6f393fef0e9edbf8",
     "pkg/notely.js": "ba9f7e52d4d42759050724bf5ac1e582e3240b32affdd29f4b06a7c0ec8d23a2",
-    "pkg/notely_bg.wasm": "574c6cc6edb81aa2ea44d4cf74acb5a700166eaa623ad705a226db061c9e0059",
+    "pkg/notely_bg.wasm": "6df23889858973fcec694045f738caa4b8907c5ea8b1d740ec28aa21abe749c0",
     "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "1db710f0e5c45bc3ca1aea7adbf11a6497916894875c9db62b43bdbf8215aba9",
     "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
     "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
@@ -24,6 +24,6 @@ self.BUILD = {
     "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
     "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2"
   },
-  "size": 20025072,
-  "download": 9051448
+  "size": 20025075,
+  "download": 9051191
 };
