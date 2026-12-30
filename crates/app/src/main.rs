@@ -15,6 +15,7 @@ mod pages;
 mod popups;
 #[cfg(feature = "probe")]
 mod probe;
+mod search;
 mod sidebar;
 mod storage;
 mod tabs;

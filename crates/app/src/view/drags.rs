@@ -1,16 +1,13 @@
 //! What a drag shows: the box that selects blocks, the blocks or the page that
 //! are moved, and where they would go.
 
-use notely_core::{Kind, Numbering};
-use rune::{El, col, el, row};
+use rune::{El, col, el};
 
 use super::MARGIN;
-use super::blocks::{body_text, marker, page_title, row_of, rule};
-use super::code::plate;
-use super::formula::typeset;
+use super::picture::{page_title, pictures};
 use crate::doc::Doc;
 use crate::pages::shown_title;
-use crate::theme::{BODY, Palette, STEP};
+use crate::theme::Palette;
 use crate::window::Window;
 
 /// How much of what is dragged shows: what is under it does too.
@@ -40,10 +37,9 @@ pub fn blocks_ghost(s: &Doc, scale: f32, pal: &Palette) -> Option<El> {
     let key = s.key_of("ghost");
     let look = (moving.blocks.clone(), s.ed.version(), width.to_bits(), scale.to_bits(), pal.dark);
     let blocks = rune::memo(format!("{key}-blocks"), look, || {
-        let mut numbering = Numbering::default();
-        let numbered = s.ed.blocks().iter().map(|b| numbering.number(b)).enumerate();
-        let dragged = numbered.skip(moving.blocks.start).take(moving.blocks.len());
-        col().w_full().children(dragged.map(|(i, number)| picture(s, i, number, width, scale, pal)))
+        // From the first one on: numbers go on from those before.
+        let all = pictures(&s.ed.blocks()[..moving.blocks.end], &s.pages, width, scale, pal);
+        col().w_full().children(all.skip(moving.blocks.start))
     });
     Some(ghost(key, [x, y]).w(width).child(blocks))
 }
@@ -60,20 +56,4 @@ pub fn page_ghost(w: &Window, pal: &Palette) -> Option<El> {
 /// The pointer and screen readers do not find it.
 fn ghost(key: String, [x, y]: [f32; 2]) -> El {
     col().key(key).absolute(x, y).layer_opacity(GHOST).inert().a11y_hidden()
-}
-
-/// A block as it looks, without anything it does: it is there twice.
-fn picture(s: &Doc, i: usize, number: u32, width: f32, scale: f32, pal: &Palette) -> El {
-    let b = &s.ed.blocks()[i];
-    let body = match b.kind {
-        Kind::Divider => row().h(BODY).center_y().child(rule(pal)),
-        Kind::Math => {
-            let room = width - 2.0 * MARGIN - f32::from(b.indent) * STEP;
-            typeset(s.shown_tex(i), false, room, scale, pal).0
-        }
-        Kind::Page(page) => page_title(s.pages.title(page), s.pages.icon(page), pal),
-        Kind::Code => plate(pal).clip_x().child(body_text(b, pal)),
-        _ => col().child(body_text(b, pal)),
-    };
-    row_of(b, i == 0).children(marker(b, number, pal)).child(body.grow(1.0).shrink().min_w(0.0))
 }

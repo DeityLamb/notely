@@ -75,6 +75,12 @@ fn command_key() -> &'static str {
     if rune::KeyPlatform::current().mac() { "⌘" } else { "Ctrl" }
 }
 
+/// The name of a shortcut with Ctrl, or on a Mac with Cmd.
+pub fn with_command(key: &str) -> String {
+    let command = command_key();
+    if command == "Ctrl" { format!("Ctrl+{key}") } else { format!("{command}{key}") }
+}
+
 /// Something to press, called `name`.
 pub fn button(
     key: impl Into<String>,

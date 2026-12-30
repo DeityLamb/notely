@@ -4,13 +4,14 @@
 
 use std::collections::HashMap;
 
-use notely_core::PageId;
+use notely_core::{PageId, Pos};
 use rune::{Curve, Easing, Key, KeyEvent, KeyPlatform, Mods, PointerButton, TextEdit, Tx};
 
 use crate::doc::{Doc, digit, is_backslash, is_due, letter};
 use crate::manage::Removed;
 use crate::moves::Carried;
 use crate::pages::{self, Closed, Pages, Path};
+use crate::search::Search;
 use crate::sidebar::{Group, Sidebar, Spot};
 use crate::storage;
 use crate::tabs::{self, Tabs};
@@ -161,6 +162,10 @@ pub struct Window {
     pub peek: Option<Doc>,
     pub mode: Mode,
     pub sidebar: Sidebar,
+    /// The search, while it is open.
+    pub search: Option<Search>,
+    /// Where to go to in the page that is opened next.
+    pub place: Option<Pos>,
     /// The page that is dragged.
     pub carried: Option<Carried>,
     /// When a drag of one ended.
@@ -187,6 +192,8 @@ impl Window {
             peek: None,
             mode: Mode::default(),
             sidebar: Sidebar::default(),
+            search: None,
+            place: None,
             carried: None,
             dropped: None,
             removed: None,
@@ -266,6 +273,8 @@ impl Window {
 
     /// Shows a page in the tab that is shown.
     fn show(&mut self, path: Path, tx: &mut Tx) {
+        self.search = None;
+        pages::visit(path.page(), tx.unix_ms());
         self.put_away_peek();
         self.page.save();
         self.tabs.shown_mut().path = path.clone();
@@ -282,7 +291,7 @@ impl Window {
         tx.scroll_into_view(tab_key(self.tabs.shown().id));
         self.reveal_page(tx);
         self.page.name_window(tx);
-        self.page.arrive(tx);
+        self.page.arrive(self.place.take(), tx);
     }
 
     /// Goes back, or forward again. In a browser that is up to it, and
@@ -310,6 +319,7 @@ impl Window {
         if id == self.page.pages.open() {
             return self.close_peek(tx);
         }
+        pages::visit(id, tx.unix_ms());
         self.show_in_peek(Path::to(id), tx);
         tx.animated();
     }
@@ -334,7 +344,7 @@ impl Window {
         }
         self.leave_other(Pane::Peek);
         if let Some(peek) = &mut self.peek {
-            peek.arrive(tx);
+            peek.arrive(self.place.take(), tx);
         }
     }
 
@@ -438,7 +448,7 @@ impl Window {
     /// Opens a page in a new tab, and stays in this one unless it is to
     /// `show` that.
     #[cfg(not(target_arch = "wasm32"))]
-    fn open_tab(&mut self, path: Path, show: bool, tx: &mut Tx) {
+    pub fn open_tab(&mut self, path: Path, show: bool, tx: &mut Tx) {
         self.save();
         let id = self.tabs.add(path);
         if show {
@@ -451,7 +461,7 @@ impl Window {
 
     /// The browser decides whether it shows a tab, by the keys held.
     #[cfg(target_arch = "wasm32")]
-    fn open_tab(&mut self, path: Path, _: bool, tx: &mut Tx) {
+    pub fn open_tab(&mut self, path: Path, _: bool, tx: &mut Tx) {
         // It reads what is saved.
         self.save();
         let here = rune::web::current_url().unwrap_or_default();
@@ -459,13 +469,6 @@ impl Window {
         if let Err(err) = tx.open_url(&format!("{app}#{}", path.page())) {
             crate::log(&format!("notely: could not open a tab: {err}"));
         }
-    }
-
-    /// Opens the first page in a new tab, and shows that.
-    pub fn new_tab(&mut self, tx: &mut Tx) {
-        let id = self.tabs.add(pages::home());
-        self.show_tab(id, tx);
-        tx.animated();
     }
 
     pub fn show_tab(&mut self, id: u32, tx: &mut Tx) {
@@ -587,11 +590,15 @@ impl Window {
 
     /// Keys that nothing else has a use for.
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.search.is_some() {
+            return self.search_key(ev, tx);
+        }
         if tabs::IN_WINDOW && self.tab_key(ev, tx) {
             return true;
         }
         match ev.key {
             _ if ev.mods.cmd && is_backslash(ev, tx) => self.toggle_sidebar(tx),
+            _ if !ev.mods.shift && matches!(letter(ev, tx), Some('k' | 'p')) => self.toggle_search(tx),
             Key::Escape if self.sidebar.uncover() => tx.animated(),
             Key::Escape if self.peek.is_some() => self.close_peek(tx),
             _ => return false,
@@ -611,7 +618,7 @@ impl Window {
         }
         match (letter(ev, tx), &ev.key) {
             (Some('t'), _) if shift => self.reopen_tab(tx),
-            (Some('t'), _) => self.new_tab(tx),
+            (Some('t'), _) => self.search_for_tab(tx),
             (Some('w'), _) if !shift => self.close_tab(self.tabs.shown().id, tx),
             (_, Key::Tab) if ev.mods.ctrl => self.show_tab(self.tabs.beside(shift), tx),
             _ => return false,
@@ -634,6 +641,7 @@ impl Window {
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         if !std::mem::replace(&mut self.started, true) {
+            pages::visit(self.page.pages.open(), tx.unix_ms());
             self.page.name_window(tx);
             self.page.show(tx);
             tx.scroll_into_view(tab_key(self.tabs.shown().id));
@@ -665,7 +673,7 @@ impl Window {
 
 #[cfg(test)]
 mod tests {
-    use notely_core::{Kind, Pos};
+    use notely_core::Kind;
     use rune::{Env, Runtime};
 
     use super::*;
@@ -694,7 +702,7 @@ mod tests {
         let mut app = after(&[
             |w, tx| w.answer(Pane::Main, Ask::Open(A), tx),
             |w, tx| w.answer(Pane::Main, Ask::Peek(B), tx),
-            |w, tx| w.new_tab(tx),
+            |w, tx| w.open_tab(pages::home(), true, tx),
         ]);
         app.update(|w, tx| {
             let (first, second) = (w.tabs.all()[0].id, w.tabs.all()[1].id);

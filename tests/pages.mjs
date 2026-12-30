@@ -486,6 +486,12 @@ test('path', TALL, async (app, check) => {
   check('which stays when it is scrolled', after.top === 0 && after.text.includes('Tall'), after);
 });
 
+/** A page with a word far down in it. */
+const LONG = doc(
+  'Long\t\tocean',
+  ...Array.from({ length: 80 }, (_, i) => (i === 70 ? 'p00\tthe needle\t' : `p00\tline ${i}.\t`)),
+);
+
 /** The sidebar, as tests use it. */
 class Sidebar {
   constructor(app) {
@@ -639,6 +645,84 @@ test('sidebar', null, async (app, check) => {
   await page.mouse.click(400, 500);
   check('or with a click beside it', await sidebar.lists(''), await sidebar.lines());
 });
+
+test(
+  'search',
+  null,
+  async (app, check) => {
+    const { page } = app;
+    await app.store({ ...NESTED, 'notely:pages': '0 b1', 'notely:page-b1.notely': LONG });
+    const title = async wanted => until(async () => (await app.state()).title === wanted, 3);
+    /** The pages found, and the one Enter would open. */
+    const found = () =>
+      page.evaluate(() => {
+        const options = [...document.querySelectorAll('[data-rune-a11y] [role="option"]')];
+        const name = option => option.getAttribute('aria-label') ?? option.textContent;
+        const chosen = options.find(option => option.ariaSelected === 'true');
+        return `${options.map(name).join(' ')} > ${chosen ? name(chosen) : ''}`;
+      });
+    const finds = async wanted => until(async () => (await found()) === wanted, 3);
+
+    await app.key('Control+Backslash');
+    await app.click('Search', 20);
+    check('a button in the sidebar opens it', (await app.focus()) === 'Search pages', await app.focus());
+    check(
+      'with all pages, and not the open one chosen',
+      await finds('Outside Inside Deepest Long > Inside'),
+      await found(),
+    );
+    await sleep(300);
+    await app.shot();
+    await app.type('inner');
+    check('it looks in their texts', await finds('Inside > Inside'), await found());
+    await app.shot('text');
+    await app.click('Title only', 10);
+    check('or not', await finds(' > '), await found());
+    await app.key('Escape');
+    check('Esc closes it', !(await app.has('dialog', 'Search')) && (await app.state()).mode === 'text');
+    await app.type('typed ');
+    check('and the keyboard is back', (await app.state()).blocks[0].includes('typed'), await app.state());
+
+    await app.key('Control+k');
+    await app.type('needle');
+    check('Ctrl+K opens it', await finds('Long > Long'), await found());
+    await app.shot('long');
+    await app.key('Enter');
+    check('Enter opens a page', await title('Long'), await app.state());
+    const s = await app.state();
+    check('where it was found', s.sel === '70:4 70:4', s.sel);
+    const [, top] = await app.at('line 71.');
+    check('which is in view', top > 0 && top < 800, top);
+
+    await app.key('Control+p');
+    check('what was opened last comes first', await finds('Long Outside Inside Deepest > Outside'), await found());
+    await app.key('ArrowDown', 'ArrowDown', 'Alt+Enter');
+    check(
+      'Alt+Enter peeks',
+      await until(async () => (await app.state()).peek?.title === 'Deepest', 3),
+      await app.state(),
+    );
+    await app.key('Control+k');
+    check('the page peeked at counts too', await finds('Deepest Long Outside Inside > Deepest'), await found());
+    await sleep(300);
+    await page.mouse.click(...(await app.at('Inside', 60)));
+    check('a click opens one', await title('Inside'), await app.state());
+
+    await app.key('Control+k');
+    await page.mouse.click(5, 795);
+    check('a click beside it closes it', !(await app.has('dialog', 'Search')));
+
+    await page.setViewportSize({ width: 390, height: 700 });
+    await app.key('Control+k');
+    await sleep(400);
+    await app.shot('narrow');
+    const [x, , width] = await app.box('Close');
+    check('it fits a narrow window', x >= 0 && x + width <= 390, [x, width]);
+    await app.click('Close', 10);
+    check('where a button closes it', !(await app.has('dialog', 'Search')));
+  },
+  { viewport: { width: 1200, height: 800 } },
+);
 
 test('moving-pages', null, async (app, check) => {
   const { page } = app;

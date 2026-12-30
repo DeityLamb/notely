@@ -77,7 +77,7 @@ impl Doc {
     }
 
     /// `go` from the keyboard, which can reach places out of view.
-    pub(super) fn go_and_reveal(&mut self, to: Pos, extend: bool, tx: &mut Tx) {
+    pub fn go_and_reveal(&mut self, to: Pos, extend: bool, tx: &mut Tx) {
         let leaves_blocks = self.picked.is_some();
         self.go(to, extend, tx);
         if leaves_blocks {
@@ -139,7 +139,7 @@ impl Doc {
                 (Some('u'), false) => toggle(self, tx, mark::UNDERLINE),
                 (Some('e'), false) => toggle(self, tx, mark::CODE),
                 (Some('s' | 'x'), true) => toggle(self, tx, mark::STRIKE),
-                (Some('k'), false) => self.edit_link(tx),
+                (Some('k'), false) => return self.edit_link(tx),
                 (Some('z'), false) => self.edit(tx, |ed| _ = ed.undo()),
                 (Some('z'), true) | (Some('y'), false) => self.edit(tx, |ed| _ = ed.redo()),
                 (Some(digit @ '0'..='9'), true) => {

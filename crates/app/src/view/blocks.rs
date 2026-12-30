@@ -2,12 +2,12 @@
 //! of the block that has the caret. See `doc.rs` for why.
 
 use notely_core::{Block, Kind, Numbering, Page, PageId};
-use rune::{Color, Cursor, Cx, El, Link, Mods, Span, TextHighlight, Tx, col, el, icon, rich, row, text, text_input};
+use rune::{Color, Cursor, Cx, El, Link, Mods, Span, TextHighlight, Tx, col, el, icon, rich, row, text_input};
 
 use super::code::{CODE_PAD, code};
 use super::drags::drop_bar;
 use super::formula::formula;
-use super::head::page_icon;
+use super::picture::{gutter, marker, page_title, row_of, rule, spacing, tick_box, wrapped};
 use super::{MARGIN, WIDTH};
 use crate::doc::{Copied, Doc};
 use crate::icons;
@@ -23,25 +23,6 @@ const ADD_WIDTH: f32 = 22.0;
 const GRIP_WIDTH: f32 = 16.0;
 pub const HANDLE_HEIGHT: f32 = 22.0;
 const HANDLE_GAP: f32 = 6.0;
-
-/// Space above and below a block.
-fn spacing(kind: Kind, first: bool) -> (f32, f32) {
-    // A heading has twice the space above it that it has below. Both are
-    // part of the block: its selection highlight covers them.
-    let below = match kind {
-        Kind::H1 => 10.0,
-        Kind::H2 => 8.0,
-        Kind::H3 => 6.0,
-        Kind::Code => 6.0,
-        _ => 0.0,
-    };
-    let above = match kind {
-        Kind::H1 | Kind::H2 | Kind::H3 if first => 0.0,
-        Kind::H1 | Kind::H2 | Kind::H3 => 2.0 * below,
-        _ => below,
-    };
-    (above + 4.0, below + 4.0)
-}
 
 /// The level of a heading, or 0 for other blocks.
 fn level(kind: Kind) -> u32 {
@@ -273,69 +254,6 @@ fn block(s: &Doc, i: usize, number: u32, width: f32, scale: f32, touch: bool, pa
     row_
 }
 
-// ---- pieces, also of the picture of a block that is dragged ----
-
-/// A block's row, with the space around the block.
-pub fn row_of(b: &Block, first: bool) -> El {
-    let (above, below) = spacing(b.kind, first);
-    row().w_full().pl(MARGIN + f32::from(b.indent) * STEP).pr(MARGIN).pt(above).pb(below)
-}
-
-/// Room before the text of an item of a list.
-fn gutter(b: &Block) -> El {
-    let look = row().w(STEP).h(theme::style(b.kind).line_px()).shrink_by(0.0).center_y();
-    if b.kind == Kind::Todo { look.pl(3.0) } else { look }
-}
-
-/// What is before the text of a block, by its kind.
-pub fn marker(b: &Block, number: u32, pal: &Palette) -> Option<El> {
-    let marker = match b.kind {
-        Kind::Bullet => {
-            let dot = el().size(5.2, 5.2).radius(2.6).mt(2.0).fill(pal.fg);
-            gutter(b).justify_center().a11y_hidden().child(dot)
-        }
-        Kind::Numbered => {
-            let number = text(format!("{number}.")).font(theme::style(b.kind)).color(pal.fg);
-            gutter(b).justify_end().pr(6.0).child(number)
-        }
-        Kind::Todo => gutter(b).child(tick_box(b, pal)),
-        Kind::Quote => el().w(3.0).mr(13.0).shrink_by(0.0).self_stretch().fill(pal.fg),
-        _ => return None,
-    };
-    Some(marker)
-}
-
-fn tick_box(b: &Block, pal: &Palette) -> El {
-    let look = el().size(16.0, 16.0).radius(3.0).center();
-    match b.checked {
-        true => look.fill(pal.accent).child(icon(&icons::TICK, 13.0).color(Color::srgb(0xff_ff_ff))),
-        false => look.border(1.5, pal.muted),
-    }
-}
-
-/// The line of a divider.
-pub fn rule(pal: &Palette) -> El {
-    el().w_full().h(1.0).fill(pal.line)
-}
-
-/// The text of a block, as it is while it is not edited.
-pub fn body_text(b: &Block, pal: &Palette) -> El {
-    let text = rich(b.text.as_str().to_owned(), theme::spans(b, pal, true));
-    wrapped(text.font(theme::style(b.kind)).color(pal.fg).strikes(theme::strikes(b, pal)), b)
-}
-
-/// The icon and the title of a page.
-pub fn page_title(title: &str, emoji: &str, pal: &Palette) -> El {
-    let style = theme::style(Kind::Page(PageId::FIRST));
-    row()
-        .gap(7.0)
-        .items_start()
-        .child(row().h(style.line_px()).shrink_by(0.0).center_y().child(page_icon(emoji, 19.0, pal)))
-        .child(col().grow(1.0).shrink().min_w(0.0).child(text(title.to_owned()).font(style).color(pal.fg).wrap()))
-}
-
-// ---- what can be pressed ----
-
 /// The add button and the drag handle of a block, left of its first line.
 /// Not for screen readers: the keyboard does the same, and they would come
 /// and go under the pointer.
@@ -476,11 +394,6 @@ pub fn lines(s: &Doc, i: usize, pal: &Palette) -> El {
         field = field.text_highlight(linked);
     }
     col().w_full().child(wrapped(field, b)).child(wrapped(fixed, b).absolute(0.0, 0.0).a11y_hidden())
-}
-
-/// Wrapped to the block's width, unless it is code that is not.
-fn wrapped(text: El, b: &Block) -> El {
-    if b.kind == Kind::Code && b.nowrap { text.nowrap().min_w_frac(1.0) } else { text.w_full() }
 }
 
 /// The page that a page block leads to.

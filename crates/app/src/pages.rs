@@ -304,6 +304,44 @@ pub fn links(blocks: &[Block]) -> impl Iterator<Item = PageId> {
     })
 }
 
+/// Every saved page that is in no other or in one of those, each once, and
+/// the way to it. A page comes before those in it.
+pub fn all() -> Vec<(Path, Editor)> {
+    let mut ways: Vec<Path> = separate().into_iter().rev().map(Path::to).collect();
+    let mut seen = HashSet::new();
+    let mut all = Vec::new();
+    while let Some(way) = ways.pop() {
+        if seen.insert(way.page()) {
+            let ed = Closed::read(way.page()).ed;
+            let inner: Vec<PageId> = links(ed.blocks()).filter(|id| !seen.contains(id)).collect();
+            ways.extend(inner.into_iter().rev().map(|id| way.clone().then(id)));
+            all.push((way, ed));
+        }
+    }
+    all
+}
+
+/// Where it is saved when pages were last opened, and of how many.
+const VISITS: &str = "recent";
+const VISITS_KEPT: usize = 100;
+
+/// The pages opened last and when that was, in milliseconds since 1970. The
+/// last one comes first.
+pub fn visits() -> Vec<(PageId, i64)> {
+    let saved = storage::load(VISITS).unwrap_or_default();
+    let visit = |line: &str| line.split_once(' ').and_then(|(id, at)| Some((id.parse().ok()?, at.parse().ok()?)));
+    saved.lines().filter_map(visit).collect()
+}
+
+/// A page is opened now.
+pub fn visit(id: PageId, now: i64) {
+    let others = visits().into_iter().filter(|(other, _)| *other != id);
+    let lines: Vec<String> =
+        [(id, now)].into_iter().chain(others).take(VISITS_KEPT).map(|(id, at)| format!("{id} {at}")).collect();
+    // Losing it costs little.
+    let _ = storage::save(VISITS, &lines.join("\n"));
+}
+
 /// The way to a page from one that is in no other, through the saved pages.
 /// One that no page leads to any more is in no other. In place of one that is
 /// not there it is the way home.

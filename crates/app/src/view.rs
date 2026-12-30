@@ -8,12 +8,15 @@ mod drags;
 mod formula;
 mod head;
 mod peek;
+mod picture;
+mod search;
 mod side;
 
 use rune::{Color, Cx, El, HelpLook, Side, Transition, col, el, row, text_input};
 
 pub use bar::{HEIGHT as BAR, tab_key};
 pub use formula::MATH_SIZE;
+pub use search::{hit_key, shown_key};
 pub use side::{LIST as SIDEBAR_LIST, group_key, line_key};
 
 use crate::doc::Doc;
@@ -108,7 +111,11 @@ pub fn view(w: &Window, cx: &mut Cx<Window>) -> El {
         root = root.children(over(doc, cx, pal));
     }
     let removed = w.removed.as_ref().map(|removed| side::removed(removed, window, pal));
-    root.children(side::menu(w, pal)).children(removed).children(drags::page_ghost(w, pal))
+    let search = w.search.as_ref().map(|found| search::dialog(found, (window, height), cx, pal));
+    root.children(side::menu(w, pal))
+        .children(removed)
+        .children(drags::page_ghost(w, pal))
+        .children(search.into_iter().flatten())
 }
 
 /// A page with everything that is part of it, `width` wide, under a bar that
@@ -240,7 +247,11 @@ mod tests {
         check(&|w, tx| w.duplicate(&home, tx), "a copy");
         check(&|w, tx| w.toggle_favorite(PageId::FIRST, tx), "a favorite");
         check(&|w, tx| w.remove(&home, tx), "a page removed");
-        check(&|w, tx| (0..3).for_each(|_| w.new_tab(tx)), "some tabs");
-        check(&|w, tx| (0..60).for_each(|_| w.new_tab(tx)), "too many of them");
+        check(&Window::toggle_search, "the search");
+        check(&Window::toggle_preview, "without a preview");
+        check(&Window::toggle_search, "and none");
+        let new_tab = |w: &mut Window, tx: &mut Tx| w.open_tab(crate::pages::home(), true, tx);
+        check(&|w, tx| (0..3).for_each(|_| new_tab(w, tx)), "some tabs");
+        check(&|w, tx| (0..60).for_each(|_| new_tab(w, tx)), "too many of them");
     }
 }

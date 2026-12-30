@@ -47,6 +47,7 @@ ICONS = {
     "TRASH": "trash-2",
     "STAR": "star",
     "STAR_OFF": "star-off",
+    "LETTERS": "case-sensitive",
 }
 
 HEAD = '''//! The icons of buttons, from Lucide {version} (ISC, some of them MIT: see

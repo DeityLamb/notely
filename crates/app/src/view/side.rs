@@ -2,8 +2,8 @@
 //! as the window, beside the page or, in a narrow window, over it.
 
 use rune::{
-    Align, Color, Edge, El, HasPopup, Icon, Key, KeyEvent, Mods, PointerPress, Side, Tx, col, el, icon, row, text,
-    text_input,
+    Align, Color, Current, Edge, El, HasPopup, Icon, Key, KeyEvent, Mods, PointerPress, Side, Tx, col, el, icon, row,
+    text, text_input,
 };
 
 use super::drags::drop_bar;
@@ -14,7 +14,7 @@ use crate::moves::{Dragged, Target};
 use crate::pages::shown_title;
 use crate::sidebar::{GROUPS, Group, Line, Menu, Renaming, Spot};
 use crate::theme::{Palette, label};
-use crate::ui::{Fade, Scroll, Slide, Tool, bare_button, button, close_outside, popup, tool};
+use crate::ui::{Fade, Scroll, Slide, Tool, bare_button, button, close_outside, popup, tool, with_command};
 use crate::window::Window;
 
 pub const WIDTH: f32 = 260.0;
@@ -64,7 +64,7 @@ pub fn side(w: &Window, height: f32, touch: bool, pal: &Palette) -> El {
         .fill(pal.bg)
         // The button is over it; on the desktop the window is moved by it.
         .child(el().w_full().h(PATH_HEIGHT).shrink_by(0.0).window_drag())
-        .child(col().w_full().px(PAD).pb(12.0).shrink_by(0.0).child(new_page(pal)))
+        .child(col().w_full().px(PAD).pb(12.0).gap(6.0).shrink_by(0.0).child(search(pal)).child(new_page(pal)))
         .child(col().key(LIST).w_full().grow(1.0).shrink().min_h(0.0).scrolls().scroll_padding(PAD).child(list))
         .slide(Edge::Leading)
 }
@@ -77,6 +77,29 @@ fn wide_button(
     press: impl Fn(&mut Window, &mut Tx) + 'static,
 ) -> El {
     bare_button(key, name, press).hover_fill(pal.line).w_full().shrink_by(0.0)
+}
+
+/// Looks like a field, and opens the search, which has one.
+fn search(pal: &Palette) -> El {
+    let keys = with_command("K");
+    let keys =
+        el().h(20.0).px(6.0).center().radius(4.0).fill(pal.line).child(text(keys).font(label(11.5)).color(pal.muted));
+    wide_button("search", "Search", pal, Window::toggle_search)
+        .has_popup(HasPopup::Dialog)
+        .h(LINE + 2.0)
+        .radius(7.0)
+        .border(1.0, pal.line)
+        .hover_fill(pal.line.alpha(0.4))
+        .child(
+            row()
+                .w_full()
+                .pl(LINE_PAD)
+                .pr(6.0)
+                .center_y()
+                .justify_between()
+                .child(text("Search").font(label(14.0)).color(pal.muted))
+                .child(keys.a11y_hidden()),
+        )
 }
 
 fn new_page(pal: &Palette) -> El {
@@ -172,6 +195,7 @@ fn line(w: &Window, line: Line, touch: bool, pal: &Palette) -> El {
         .hover_group()
         .h(LINE);
     let look = if on || has_menu { look.fill(pal.line) } else { look };
+    let look = if on { look.current(Current::Page) } else { look };
     let look = if is_dragged { look.opacity(0.4) } else { look };
     // A finger scrolls the list instead.
     let look = if touch { look } else { look.on_drag(move |w: &mut Window, d, tx| w.drag_page(dragged, d, tx)) };

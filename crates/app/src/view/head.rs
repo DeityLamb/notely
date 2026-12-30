@@ -176,7 +176,8 @@ fn cover(s: &Doc, pal: &Palette) -> El {
     band.child(column)
 }
 
-fn painted(name: &str) -> El {
+/// What is painted on a cover.
+pub fn painted(name: &str) -> El {
     let (a, b) = theme::cover(name);
     let el = col().fill(a);
     if a == b { el } else { el.linear_gradient(std::f32::consts::PI * 0.75, [(0.0, a), (1.0, b)]) }

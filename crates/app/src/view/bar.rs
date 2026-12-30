@@ -93,7 +93,7 @@ pub fn bar(w: &Window, width: f32, left: f32, cx: &mut Cx<Window>, pal: &Palette
         .window_drag()
         .child(row().gap(GAP).child(step(&BACK, false)).child(step(&FORWARD, true)))
         .child(strip.ml(PAD))
-        .child(tool(&NEW, false, &grey, Window::new_tab).ml(PAD / 2.0));
+        .child(tool(&NEW, false, &grey, Window::search_for_tab).ml(PAD / 2.0));
     Some(bar)
 }
 
@@ -106,7 +106,7 @@ fn tab(tab: &Tab, on: bool, width: f32, pal: &Palette) -> El {
 
     let look = button(tab_key(id), title, pal, move |w, tx| w.show_tab(id, tx))
         .role("tab")
-        .a11y_selected(on)
+        .checked(on)
         .w(width)
         .h(TAB_HEIGHT)
         .shrink_by(0.0)

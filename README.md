@@ -50,8 +50,8 @@ rustup installs them on first use.
   - `doc.rs` an editor of one page: what it shows of the selection. In `doc/`,
     what the keys, typing, the mouse and the title do, and saving
   - `view.rs` how the window looks. In `view/`, the top of a page, its blocks,
-    code, formulas, the frame of the page peeked at, the sidebar, the bar with
-    the tabs, and what a drag shows
+    code, formulas, the frame of the page peeked at, the sidebar, the search,
+    the bar with the tabs, what a drag shows, and pictures of blocks
   - `popups.rs` the slash menu, formatting toolbar, link popup, language list
     and equation editor
   - `colors.rs` the toolbar's colour button and picker
@@ -59,6 +59,7 @@ rustup installs them on first use.
   - `window.rs` what the window shows: a page, and the one peeked at over
     it; and going from page to page and from tab to tab
   - `tabs.rs` the tabs of the desktop app, and the history of each
+  - `search.rs` finding pages by their titles and texts
   - `sidebar.rs` which pages the sidebar lists; `moves.rs` dragging them,
     `manage.rs` what their menu does
   - `pages.rs` pages within pages: where each is kept, and the way to it
@@ -197,12 +198,19 @@ text, by its link or its handle, into the list. Its block goes along: what the
 sidebar shows is only where the blocks of pages are, besides the lists of the
 pages in no other (`pages`) and of the favorites (`favorites`).
 
+Search, at the top of the sidebar, or Ctrl+K, or Ctrl+P, finds pages by the
+words in their titles and texts; Title only leaves out the texts. Until something
+is typed it lists the pages by when they were opened (`recent`). ↑ and ↓ choose
+one, which is shown beside the list, and Enter opens it where the words are, with
+Ctrl in a new tab and with Alt over the open page. With text selected, or in a
+link, Ctrl+K edits the link instead.
+
 Ctrl+click on a page, on the path or on the button that opens in full, or a
 click with the middle button, opens a new tab: one of the browser's, or in the
 desktop app one of its own. Those are in the bar at the top of the window,
 which stands in for the system's title bar, also where a tiling window manager
-would show none. With Shift as well the new tab is shown at once. Ctrl+T opens
-a tab, Ctrl+W closes it, Ctrl+Shift+T opens the one closed last again, Ctrl+Tab
+would show none. With Shift as well the new tab is shown at once. Ctrl+T, or the
++ beside the tabs, searches for a page to open in one, Ctrl+W closes it, Ctrl+Shift+T opens the one closed last again, Ctrl+Tab
 goes to the next one, and Alt+1…8 to one by its place, Alt+9 to the last (Cmd
 on a Mac). Tabs that do not fit get narrower, then become icons, or the first
 letters of their titles, and then scroll. They are there again the next time

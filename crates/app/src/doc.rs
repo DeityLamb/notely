@@ -170,8 +170,12 @@ impl Doc {
         self.pane.key(name)
     }
 
-    /// The page has just been opened: in a new one the title comes first.
-    pub fn arrive(&mut self, tx: &mut Tx) {
+    /// The page has just been opened, at a place in it or where it was left.
+    /// In a new one the title comes first.
+    pub fn arrive(&mut self, place: Option<Pos>, tx: &mut Tx) {
+        if let Some(place) = place.filter(|place| place.block < self.ed.blocks().len()) {
+            return self.go_and_reveal(place, false, tx);
+        }
         let blank = |b: &Block| b.text.is_empty() && b.kind.has_text();
         if self.ed.page().title.is_empty() && self.ed.blocks().iter().all(blank) {
             self.focus_title(tx);

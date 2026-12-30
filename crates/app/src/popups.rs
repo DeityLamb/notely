@@ -276,13 +276,14 @@ impl Doc {
     }
 
     /// Opens the link editor for the selection, or for the link at the caret.
-    pub fn edit_link(&mut self, tx: &mut Tx) {
+    /// False if there is neither.
+    pub fn edit_link(&mut self, tx: &mut Tx) -> bool {
         let (span, url) = if self.ed.has_rich_selection() {
             (self.ed.selection(), self.ed.link())
         } else if let Some((span, url)) = self.ed.link_at_caret() {
             (span, Some(url))
         } else {
-            return;
+            return false;
         };
         self.open_link_editor(span, url, self.anchor.get(), tx);
         // Under the text itself, when that is in the text field.
@@ -296,6 +297,7 @@ impl Doc {
                 }
             });
         }
+        true
     }
 
     fn open_link_editor(&mut self, span: Selection, url: Option<Rc<str>>, rect: [f32; 4], tx: &mut Tx) {
@@ -445,7 +447,7 @@ fn option(key: String, active: bool, pal: &Palette) -> El {
     row()
         .key(key)
         .role("option")
-        .a11y_selected(active)
+        .checked(active)
         .w_full()
         .px(10.0)
         .gap(10.0)
@@ -517,7 +519,7 @@ pub fn toolbar(s: &Doc, cx: &mut Cx<Window>, pal: &Palette) -> Option<El> {
         &LINK,
         s.ed.link().is_some(),
         pal,
-        s.pane.on(Doc::edit_link),
+        s.pane.on(|s, tx| _ = s.edit_link(tx)),
     ));
     let bar = popup(s.key_of("toolbar"), pal).role("toolbar").label("Formatting").keeps_text_selection().child(bar);
     Some(bar.anchored_rect(rect, Side::Top, Align::Start, 8.0))
